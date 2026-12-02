@@ -167,8 +167,6 @@ rate_sensitive_demand:
   slope_long_maturity_years: 10.0
   auction: {}
   secondary: {}
-financing_cost_options:
-  include_tips_inflation_accretion: false
 ratewall_contract:
   enabled: true
   output_dir: output/ratewall_contract_source_backed

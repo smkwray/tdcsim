@@ -179,8 +179,6 @@ rate_sensitive_demand:
   auction: {}
   secondary: {}
 
-financing_cost_options:
-  include_tips_inflation_accretion: false
 
 # --- Scenario Definitions ---
 

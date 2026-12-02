@@ -88,5 +88,3 @@
 #           cpi_annual_inflation: 0.03
 #           ref_cpi_lag_months: 3
 #           default_real_coupon_rate: 0.005
-#         financing_cost_options:
-#           include_tips_inflation_accretion: true

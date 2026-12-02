@@ -2479,6 +2479,7 @@ def _annual_output_metrics(
         "overlap_cashflow_bil": 0.0,
         "tdc_change_ex_overlap_bil": 0.0,
         "interest_outlay_bil": 0.0,
+        "financing_accrual_adjustment_bil": 0.0,
         "issue_discount_cost_bil": 0.0,
         "nonmarketable_interest_capitalized_bil": 0.0,
         "tips_inflation_accretion_bil": 0.0,
@@ -2491,6 +2492,7 @@ def _annual_output_metrics(
             "cumulative_tdc_change_ex_overlap_bil"
         ),
         "interest_outlay_bil": "cumulative_interest_outlay_bil",
+        "financing_accrual_adjustment_bil": "cumulative_financing_accrual_adjustment_bil",
         "issue_discount_cost_bil": (
             "cumulative_issue_discount_cost_bil"
         ),
@@ -2582,6 +2584,7 @@ def _annual_output_metrics(
         if not _close_enough(
             values["modeled_financing_cost_bil"],
             values["interest_outlay_bil"]
+            + values["financing_accrual_adjustment_bil"]
             + values["issue_discount_cost_bil"]
             + values["nonmarketable_interest_capitalized_bil"]
             + values["tips_inflation_accretion_bil"],
@@ -2612,6 +2615,7 @@ def _annual_output_metrics(
         if not _close_enough(
             running["modeled_financing_cost_bil"],
             running["interest_outlay_bil"]
+            + running["financing_accrual_adjustment_bil"]
             + running["issue_discount_cost_bil"]
             + running["nonmarketable_interest_capitalized_bil"]
             + running["tips_inflation_accretion_bil"],

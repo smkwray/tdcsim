@@ -25,13 +25,14 @@ from typing import Any
 import pandas as pd
 
 from fed_income import FED_INCOME_EXPORT_FLOWS, FED_INCOME_EXPORT_LEVELS
+from tdc_shared import FINANCING_COST_BASIS
 from holder_targets import DEBT_DIFFERENCE_COLUMN, PARTICIPANT_LABELS, STOCK_COLUMNS
 
 from .open04_campaign import OPEN04_AGGREGATION_CLOCK_ID
 from .marginal_tdc import INTEREST_PAYMENT_TYPES
 from .trc_fy import read_output_csv, sha256_path, trc_fiscal_year_rows
 
-FAMILY_FY_SCHEMA_VERSION = "tdcsim_scenario_family_fy_v1"
+FAMILY_FY_SCHEMA_VERSION = "tdcsim_scenario_family_fy_v2"
 FAMILY_RECEIPT_SCHEMA_VERSION = "tdcsim_scenario_family_receipt_v1"
 FED_INTEREST_REMITTANCE_SCHEMA_VERSION = "tdcsim_scenario_family_fed_interest_remittances_fy_v2"
 PAYMENT_AGGREGATES_FILE = "tdcsim_period_payment_aggregates.csv.gz"
@@ -160,6 +161,9 @@ def _role_rows(
             "cumulative_origin_date",
         )})
         fed_rows.append({**row, "schema_version": FED_INTEREST_REMITTANCE_SCHEMA_VERSION, **fed_flow})
+        if annual.loc[label].get("modeled_financing_cost_basis") != FINANCING_COST_BASIS:
+            raise ScenarioFamilyExportError(f"{role}: {label} has no verified accrual financing cost")
+        row["modeled_financing_cost_basis"] = FINANCING_COST_BASIS
         for column in ANNUAL_COLUMNS:
             value = annual.loc[label, column]
             row[column] = float(value) if pd.notna(value) else None

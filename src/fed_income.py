@@ -237,7 +237,7 @@ def _month_index_to_date(month_index: np.ndarray, day_of_month: np.ndarray, mont
     return (first + pd.to_timedelta(days - 1, unit="D")).to_numpy()
 
 
-def accrued_interest(rows: pd.DataFrame, day) -> pd.DataFrame:
+def accrued_interest(rows: pd.DataFrame, day, *, fedwire=True, issuer=False) -> pd.DataFrame:
     """Accrued interest per row at the close of ``day``, split by type.
 
     Fixed and TIPS coupons accrue on the engine's schedule: semiannual on the maturity
@@ -265,16 +265,31 @@ def accrued_interest(rows: pd.DataFrame, day) -> pd.DataFrame:
     m_day = maturity.dt.day.to_numpy()
     month_end = maturity.dt.is_month_end.to_numpy()
     current = day.year * 12 + (day.month - 1)
-    lag = (current - (m_year * 12 + (m_month - 1))) % 6
+    months = 6
+    if issuer:
+        # Treasury pays half the annual coupon at each modeled coupon event, including
+        # the first stub. Legacy books can specify a different event frequency.
+        frequency = pd.to_numeric(sub['InterestPaymentFrequency'], errors='raise').fillna(2).to_numpy()
+        months = np.rint(12 / np.where(frequency > 0, frequency, 2)).astype(int)
+    lag = (current - (m_year * 12 + (m_month - 1))) % months
     prev_index = current - lag
     prev = _month_index_to_date(prev_index, m_day, month_end)
     later = prev > day.to_datetime64()
-    prev_index = np.where(later, prev_index - 6, prev_index)
+    prev_index = np.where(later, prev_index - months, prev_index)
     prev = _month_index_to_date(prev_index, m_day, month_end)
-    nxt = _month_index_to_date(prev_index + 6, m_day, month_end)
+    nxt = _month_index_to_date(prev_index + months, m_day, month_end)
     dated = pd.to_datetime(sub["DatedDate"], errors="coerce").fillna(pd.to_datetime(sub["IssueDate"])).dt.normalize()
     start = np.maximum(prev, dated.to_numpy())
-    span = (nxt - prev).astype("timedelta64[D]").astype(float)
+    if issuer:
+        # A first payment deferred over a regular coupon date accrues across the whole
+        # first interval. On reopenings, use the current coupon period of the parent.
+        first = pd.to_datetime(sub['FirstInterestPaymentDate']).to_numpy()
+        issued_on = pd.to_datetime(sub['IssueDate']).to_numpy()
+        long_stub = (first > day.to_datetime64()) & (issued_on == dated.to_numpy())
+        start = np.where(long_stub, dated.to_numpy(), start)
+        nxt = np.where(long_stub, np.maximum(nxt, first), nxt)
+    span = (nxt - (start if issuer else prev)).astype("timedelta64[D]").astype(float)
+    span = np.maximum(span, 1)
     elapsed = np.clip((day.to_datetime64() - start).astype("timedelta64[D]").astype(float), 0.0, None)
     matured = prev >= maturity.to_numpy()
     fraction = np.where(matured, 0.0, np.minimum(elapsed / span, 1.0))
@@ -290,7 +305,9 @@ def accrued_interest(rows: pd.DataFrame, day) -> pd.DataFrame:
     unique_prev = np.unique(prev)
     settles = {value: np.datetime64(next_fedwire_business_day(pd.Timestamp(value).date()), "ns") for value in unique_prev}
     paid_by = np.array([settles[value] for value in prev], dtype="datetime64[ns]")
-    pending = (paid_by > day.to_datetime64()) & (prev > issued) & (prev >= dated.to_numpy())
+    pending = fedwire & (paid_by > day.to_datetime64()) & (prev > issued) & (prev >= dated.to_numpy())
+    if issuer:
+        pending &= (np.isnat(first) | (prev >= first) | (prev == maturity.to_numpy()))
     accrued = half * fraction + np.where(pending, half, 0.0)
     out.loc[sub.index[~tips], "coupon"] = accrued[~tips]
     out.loc[sub.index[tips], "tips"] = accrued[tips]

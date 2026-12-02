@@ -10,7 +10,7 @@ BOND_PORTFOLIO_COLS = [
     'MaturityCategory',
     'OriginalPrincipal', 'AdjustedPrincipal', 'ReferenceCPI_Issue', 'IndexRatio',
     'FixedSpread', 'AccruedInterest_FRN', 'BenchmarkRate_FRN', 'LastAccrualDate',
-    'IssuePriceRatio', 'IssueProceeds', 'IssueYieldAtIssue',
+    'IssuePriceRatio', 'IssueProceeds', 'IssueYieldAtIssue', 'IssueAmortizationPerDay',
     'TimeToMaturity', 'DiscountYield', 'CleanPrice', 'AccruedInterest', 'DirtyValue', 'DirtyPriceRatio'
 ]
 
@@ -34,6 +34,7 @@ TRANSFER_SCALABLE_COLUMNS = (
     'AdjustedPrincipal',
     'AccruedInterest_FRN',
     'IssueProceeds',
+    'IssueAmortizationPerDay',
     'CleanPrice',
     'AccruedInterest',
     'DirtyValue',
@@ -71,6 +72,7 @@ TGA_FLOOR_TOLERANCE = 1.0e-9
 JOURNAL_MIN_EVENT_BIL = 1.0e-12
 DAYS_PER_YEAR_ACTUAL = 365.25
 FRN_DAY_COUNT_BASIS = 360.0
+FINANCING_COST_BASIS = "nominal_interest_accrued_within_simulation_horizon"
 
 # --- Data Types ---
 PORTFOLIO_DTYPES = {
@@ -102,6 +104,7 @@ PORTFOLIO_DTYPES = {
     'LastAccrualDate': 'datetime64[ns]',
     'IssuePriceRatio': 'float64',
     'IssueProceeds': 'float64',
+    'IssueAmortizationPerDay': 'float64',
     'IssueYieldAtIssue': 'float64',
     'TimeToMaturity': 'float64',
     'DiscountYield': 'float64',

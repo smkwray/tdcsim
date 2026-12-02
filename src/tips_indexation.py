@@ -98,6 +98,16 @@ def value_opening_tips(
             raise ValueError("modeled TIPS valuation date does not match the simulation start")
         return portfolio
 
+    # The source book is built from indexed stocks before its historical face values
+    # are converted to original par. Its real issue price is quoted per unit of par.
+    tips = portfolio["SecurityType"].eq("TIPS")
+    if tips.any() and "IssuePriceRatio" in portfolio:
+        portfolio = portfolio.copy()
+        rows = portfolio.loc[tips]
+        days = (pd.to_datetime(rows["MaturityDate"]) - pd.to_datetime(rows["IssueDate"])).dt.days
+        price = pd.to_numeric(rows["IssuePriceRatio"], errors="raise").fillna(1.0)
+        portfolio.loc[tips, "IssueAmortizationPerDay"] = rows["OriginalPrincipal"] * (1.0 - price) / days
+
     index_date = construction.get("tips_cpi_detail_index_date")
     carry_declared = "simulation_start_tips_adjusted_principal_bil" in construction
     if carry_declared or (isinstance(index_date, str) and isinstance(start, str) and index_date < start):

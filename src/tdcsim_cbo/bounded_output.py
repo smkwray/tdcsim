@@ -34,6 +34,7 @@ import pandas as pd
 
 import holder_targets
 from tdc_shared import (
+    FINANCING_COST_BASIS,
     HOLDER_TYPES,
     JOURNAL_MIN_EVENT_BIL,
     INTRAGOV_HOLDERS,
@@ -573,11 +574,13 @@ ANNUAL_COLUMNS = [
     "cumulative_overlap_cashflow_bil",
     "cumulative_tdc_change_ex_overlap_bil",
     "interest_outlay_bil",
+    "financing_accrual_adjustment_bil",
     "issue_discount_cost_bil",
     "nonmarketable_interest_capitalized_bil",
     "tips_inflation_accretion_bil",
     "modeled_financing_cost_bil",
     "cumulative_interest_outlay_bil",
+    "cumulative_financing_accrual_adjustment_bil",
     "cumulative_issue_discount_cost_bil",
     "cumulative_nonmarketable_interest_capitalized_bil",
     "cumulative_tips_inflation_accretion_bil",
@@ -1744,6 +1747,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
         )
         for name in (
             "interest_outlay_bil",
+            "financing_accrual_adjustment_bil",
             "issue_discount_cost_bil",
             "nonmarketable_interest_capitalized_bil",
             "tips_inflation_accretion_bil",
@@ -1789,6 +1793,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
                 "overlap_cashflow_bil",
                 "tdc_change_ex_overlap_bil",
                 "interest_outlay_bil",
+                "financing_accrual_adjustment_bil",
                 "issue_discount_cost_bil",
                 "nonmarketable_interest_capitalized_bil",
                 "tips_inflation_accretion_bil",
@@ -1819,6 +1824,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
                 "overlap_cashflow_bil",
                 "tdc_change_ex_overlap_bil",
                 "interest_outlay_bil",
+                "financing_accrual_adjustment_bil",
                 "issue_discount_cost_bil",
                 "nonmarketable_interest_capitalized_bil",
                 "tips_inflation_accretion_bil",
@@ -1838,6 +1844,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
             _assert_close(
                 sums["modeled_financing_cost_bil"],
                 sums["interest_outlay_bil"]
+                + sums["financing_accrual_adjustment_bil"]
                 + sums["issue_discount_cost_bil"]
                 + sums["nonmarketable_interest_capitalized_bil"]
                 + sums["tips_inflation_accretion_bil"],
@@ -1854,6 +1861,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
             _assert_close(
                 cumulative["modeled_financing_cost_bil"],
                 cumulative["interest_outlay_bil"]
+                + cumulative["financing_accrual_adjustment_bil"]
                 + cumulative["issue_discount_cost_bil"]
                 + cumulative["nonmarketable_interest_capitalized_bil"]
                 + cumulative["tips_inflation_accretion_bil"],
@@ -1879,6 +1887,9 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
                 "cumulative_interest_outlay_bil": cumulative[
                     "interest_outlay_bil"
                 ],
+                "cumulative_financing_accrual_adjustment_bil": cumulative[
+                    "financing_accrual_adjustment_bil"
+                ],
                 "cumulative_issue_discount_cost_bil": cumulative[
                     "issue_discount_cost_bil"
                 ],
@@ -1891,9 +1902,7 @@ class BoundedScenarioEvidenceSink(MutableMapping[str, _BoundedChannel]):
                 "cumulative_modeled_financing_cost_bil": cumulative[
                     "modeled_financing_cost_bil"
                 ],
-                "modeled_financing_cost_basis": (
-                    "nominal_model_cost_incurred_within_simulation_horizon"
-                ),
+                "modeled_financing_cost_basis": FINANCING_COST_BASIS,
                 "modeled_financing_cost_units": "billions_of_nominal_dollars",
                 "cumulative_basis": "since_simulation_origin",
                 "new_issuance_wam_years": (
@@ -2458,7 +2467,8 @@ def _financing_row(
     tips = _required_finite(closing, "TIPSInflationAccretion_Period")
     engine_total = _required_finite(closing, "FinancingCost_Period")
     total_reducer = _Kahan()
-    for value in (interest, discount, nonmarketable, tips):
+    adjustment = _required_finite(closing, "FinancingAccrualAdjustment_Period")
+    for value in (interest, discount, nonmarketable, tips, adjustment):
         total_reducer.add(value)
     derived_total = total_reducer.total
     return {
@@ -2466,6 +2476,7 @@ def _financing_row(
         "period_end": period_end,
         "modeled_financing_cost_bil": derived_total,
         "interest_outlay_bil": interest,
+        "financing_accrual_adjustment_bil": adjustment,
         "issue_discount_cost_bil": discount,
         "nonmarketable_interest_capitalized_bil": nonmarketable,
         "tips_inflation_accretion_bil": tips,

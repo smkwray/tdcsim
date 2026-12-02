@@ -19,6 +19,7 @@ from dateutil.relativedelta import relativedelta
 from bill_quote_basis import CBO_3M_BILL_DAYS, discount_price_ratio
 from evaluated_nominal_curve import CurveContractError, EvaluatedNominalShock
 from tdc_shared import (
+    FINANCING_COST_BASIS,
     BOND_PORTFOLIO_COLS,
     DAYS_PER_YEAR_ACTUAL,
     FRN_DAY_COUNT_BASIS,
@@ -1714,7 +1715,7 @@ def _retire_public_marketable_debt_to_target(bond_portfolio, amount_to_retire, c
             bond_portfolio.loc[idx, 'MaturityDate'] = current_date
         else:
             scale = (debt_base - retire_amount) / debt_base
-            for col in ['FaceValue', 'IssueProceeds']:
+            for col in ['FaceValue', 'IssueProceeds', 'IssueAmortizationPerDay']:
                 if col in bond_portfolio.columns and pd.notna(bond_portfolio.loc[idx, col]):
                     bond_portfolio.loc[idx, col] = float(bond_portfolio.loc[idx, col]) * scale
             if row['SecurityType'] == 'TIPS':
@@ -2783,31 +2784,32 @@ def _quote_settlements(
                 # after it pays what has accrued and the holding starts with it.
                 accrued = frn_accrual_per_face(dated, current) if dated < current else 0.0
                 extra['accrued_frn_per_face'] = accrued
+                extra['accrued_received_per_face'] = accrued
                 dirty = float(item['issue_price_ratio']) + accrued
             elif dated < current:
-                dirty = float(
-                    value_treasury_security(
-                        maturity_date=maturity,
-                        settlement_date=current,
-                        coupon_rate=float(item['coupon']),
-                        discount_yield=float(item['issue_yield']),
-                        security_type=security_type,
-                        adjusted_principal=ratio,
-                        original_principal=1.0,
-                        issue_date=dated,
-                        nominal_discount_yield=(
-                            evaluate_nominal_yield(
-                                maturity_years,
-                                pricing['current_yield_curve_years'],
-                                pricing['current_yield_curve_rates'],
-                                method=pricing['yield_interpolation_method'],
-                                floor_zero=pricing['yield_floor_zero'],
-                                shock=pricing['evaluated_nominal_shock'],
-                            )
-                            if security_type == 'TIPS' else None
-                        ),
-                    )['dirty']
+                valuation = value_treasury_security(
+                    maturity_date=maturity,
+                    settlement_date=current,
+                    coupon_rate=float(item['coupon']),
+                    discount_yield=float(item['issue_yield']),
+                    security_type=security_type,
+                    adjusted_principal=ratio,
+                    original_principal=1.0,
+                    issue_date=dated,
+                    nominal_discount_yield=(
+                        evaluate_nominal_yield(
+                            maturity_years,
+                            pricing['current_yield_curve_years'],
+                            pricing['current_yield_curve_rates'],
+                            method=pricing['yield_interpolation_method'],
+                            floor_zero=pricing['yield_floor_zero'],
+                            shock=pricing['evaluated_nominal_shock'],
+                        )
+                        if security_type == 'TIPS' else None
+                    ),
                 )
+                dirty = float(valuation['dirty'])
+                extra['accrued_received_per_face'] = float(valuation['accrued'])
             else:
                 dirty = float(item['issue_price_ratio']) * ratio
             issue_registry[key] = {
@@ -2854,6 +2856,7 @@ def _quote_settlements(
                 tips_real_curve_rates=pricing['tips_real_curve_rates'],
             )
             dirty = float(valuation['dirty_value'])
+            extra['accrued_received_per_face'] = float(valuation['accrued_interest'])
             item = {
                 'type': security_type,
                 'maturity': maturity_years,
@@ -3732,30 +3735,30 @@ def _frn_daily_rate(bond, accrual_day, fixed_spread, context):
     return daily_rate, benchmark_rate
 
 
-def _fed_frn_unposted_accrual(cb_rows, day, *, t0, cbo_inputs, scenario_id, last_payment_date):
-    """FRN interest the Fed has earned but the portfolio has not yet accrued.
+def _frn_unposted_accrual(rows, day, *, t0, cbo_inputs, scenario_id, last_payment_date, fallback_yield=None):
+    """FRN interest earned through this close but not yet posted to the portfolio.
 
     The portfolio accrues FRN interest only when Fedwire is open and catches up the closed
-    days on the next business day. The Fed earns it every calendar day: each FRN lot accrues
+    days on the next business day. Interest accrues every calendar day: each FRN lot accrues
     from its last accrual date through ``day`` (and no later than maturity) at the rate the
     catch-up will apply. A coupon or redemption interest falling due on a closed day stays
     in the receivable until it is paid.
     """
 
     day = pd.Timestamp(day).normalize()
-    frn = cb_rows[cb_rows['SecurityType'].astype(str).eq('FRN')]
+    frn = rows[rows['SecurityType'].astype(str).eq('FRN')]
     last_accrued = pd.to_datetime(frn['LastAccrualDate']).dt.normalize().fillna(pd.Timestamp(last_payment_date).normalize())
     ends = pd.to_datetime(frn['MaturityDate']).dt.normalize().clip(upper=day)
     if not last_accrued.lt(ends).any():
         return 0.0
     frame = cbo_inputs.get('frn_rate_path')
-    if not isinstance(frame, pd.DataFrame) or frame.empty:
+    if fallback_yield is None and (not isinstance(frame, pd.DataFrame) or frame.empty):
         raise ValueError(f"the Fed's FRN interest on {day.date()}, a day Fedwire is closed, needs the FRN rate path")
     lookup = cbo_inputs.get('frn_rate_path_date_lookup', {})
     fallback_row = _frn_rate_path_row_for_date(frame, scenario_id, day, lookup=lookup)
     context = {
         't0': pd.Timestamp(t0).normalize(), 'frame': frame, 'scenario_id': scenario_id, 'lookup': lookup,
-        'fallback_row': fallback_row, 'yield': np.nan, 'basis': FRN_DAY_COUNT_BASIS,
+        'fallback_row': fallback_row, 'yield': np.nan if fallback_yield is None else fallback_yield, 'basis': FRN_DAY_COUNT_BASIS,
         'lockout': _frn_lockout_business_days(fallback_row),
     }
     total = 0.0
@@ -3893,6 +3896,109 @@ def _reference_cpi_at_event(
     return anchor_cpi * (1.0 + float(annual_inflation)) ** elapsed_years
 
 
+def _nonmarketable_rate(bond_portfolio, credit_date, nonmarketable_params, yield_curve_years,
+                        yield_curve_rates, interpolation_method, floor_zero, nominal_shock):
+    method = nonmarketable_params.get('rate_setting_method', 'yield_curve_points')
+    rate = 0.0
+    if method == 'avg_outstanding_marketable_yield':
+        minimum_maturity = float(
+            nonmarketable_params.get('marketable_basket_min_remaining_maturity', 4.0)
+        )
+        basket_types = nonmarketable_params.get(
+            'marketable_basket_types',
+            ['Fixed', 'TIPS'],
+        )
+        basket = bond_portfolio[
+            bond_portfolio['Status'].eq('Active')
+            & bond_portfolio['SecurityType'].isin(basket_types)
+        ].copy()
+        if not basket.empty:
+            basket['CurrentTTM'] = (
+                pd.to_datetime(basket['MaturityDate'], errors='coerce') - credit_date
+            ).dt.total_seconds() / (DAYS_PER_YEAR_ACTUAL * 24 * 60 * 60)
+            basket = basket[basket['CurrentTTM'] >= minimum_maturity]
+            if not basket.empty:
+                yields = basket['CurrentTTM'].apply(
+                    lambda maturity: evaluate_nominal_yield(
+                        maturity,
+                        yield_curve_years,
+                        yield_curve_rates,
+                        method=interpolation_method,
+                        floor_zero=floor_zero,
+                        shock=nominal_shock,
+                    )
+                ).dropna()
+                if not yields.empty:
+                    if (
+                        nonmarketable_params.get('marketable_basket_weighting', 'equal')
+                        == 'face_value'
+                    ):
+                        weights = pd.to_numeric(
+                            basket.loc[yields.index, 'FaceValue'],
+                            errors='coerce',
+                        ).fillna(0.0)
+                        rate = (
+                            float(np.average(yields, weights=weights))
+                            if float(weights.sum()) > TGA_FLOOR_TOLERANCE
+                            else float(yields.mean())
+                        )
+                    else:
+                        rate = float(yields.mean())
+    else:
+        maturities = nonmarketable_params.get(
+            'interest_rate_basis_maturities',
+            [5.0, 10.0],
+        )
+        yields = [
+            evaluate_nominal_yield(
+                maturity,
+                yield_curve_years,
+                yield_curve_rates,
+                method=interpolation_method,
+                floor_zero=floor_zero,
+                shock=nominal_shock,
+            )
+            for maturity in maturities
+        ]
+        finite_yields = [float(value) for value in yields if not pd.isna(value)]
+        rate = float(np.mean(finite_yields)) if finite_yields else 0.0
+    return max(0.0, rate)
+
+
+def _nonmarketable_payable(portfolio, day, params, years, rates, method, floor, shock):
+    """Interest earned toward the next credit, valued at the current crediting rate."""
+    frequency = str(params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
+    if frequency not in {'annual', 'semi-annual'}:
+        return 0.0
+    previous = pd.Timestamp(day.year - 1, 12, 31)
+    june = pd.Timestamp(day.year, 6, 30)
+    if frequency == 'semi-annual' and june <= day:
+        previous = june
+    if day == pd.Timestamp(day.year, 12, 31):
+        return 0.0
+    following = june if frequency == 'semi-annual' and day < june else pd.Timestamp(day.year, 12, 31)
+    eligible = portfolio.loc[portfolio['SecurityType'].eq('NonMarketable')
+                             & (portfolio['MaturityDate'].isna() | portfolio['MaturityDate'].ge(following))]
+    if eligible.empty:
+        return 0.0
+    start = eligible['IssueDate'].fillna(previous).clip(lower=previous)
+    fraction = (day - start).dt.days / (following - start).dt.days
+    rate = _nonmarketable_rate(portfolio, day, params, years, rates, method, floor, shock)
+    factor = 0.5 if frequency == 'semi-annual' else 1.0
+    return float((eligible['FaceValue'] * fraction).sum()) * rate * factor
+
+
+def _issue_amortization(rows, clean_issue_stock, accrued_received):
+    """Signed daily discount on each issue, in dollars. Holder transfers split this amount."""
+    term = (rows['MaturityDate'] - rows['IssueDate']).dt.days
+    discount = clean_issue_stock - rows['IssueProceeds'] + accrued_received
+    marketable = rows['SecurityType'].isin(PUBLIC_MARKETABLE_SECURITY_TYPES)
+    priced = marketable & rows['IssueProceeds'].gt(0)
+    if (priced & discount.abs().gt(TGA_FLOOR_TOLERANCE) & (term.isna() | term.le(0))).any():
+        raise ValueError('issue discount or premium requires a positive dated term')
+    return (discount / term.where(term.gt(0), 1)).where(priced, 0.0)
+
+
 def _capitalize_nonmarketable_interest(
     bond_portfolio,
     prev_date,
@@ -3929,70 +4035,8 @@ def _capitalize_nonmarketable_interest(
         )
         if not eligible.any():
             continue
-        method = nonmarketable_params.get('rate_setting_method', 'yield_curve_points')
-        rate = 0.0
-        if method == 'avg_outstanding_marketable_yield':
-            minimum_maturity = float(
-                nonmarketable_params.get('marketable_basket_min_remaining_maturity', 4.0)
-            )
-            basket_types = nonmarketable_params.get(
-                'marketable_basket_types',
-                ['Fixed', 'TIPS'],
-            )
-            basket = bond_portfolio[
-                bond_portfolio['Status'].eq('Active')
-                & bond_portfolio['SecurityType'].isin(basket_types)
-            ].copy()
-            if not basket.empty:
-                basket['CurrentTTM'] = (
-                    pd.to_datetime(basket['MaturityDate'], errors='coerce') - credit_date
-                ).dt.total_seconds() / (DAYS_PER_YEAR_ACTUAL * 24 * 60 * 60)
-                basket = basket[basket['CurrentTTM'] >= minimum_maturity]
-                if not basket.empty:
-                    yields = basket['CurrentTTM'].apply(
-                        lambda maturity: evaluate_nominal_yield(
-                            maturity,
-                            yield_curve_years,
-                            yield_curve_rates,
-                            method=interpolation_method,
-                            floor_zero=floor_zero,
-                            shock=nominal_shock,
-                        )
-                    ).dropna()
-                    if not yields.empty:
-                        if (
-                            nonmarketable_params.get('marketable_basket_weighting', 'equal')
-                            == 'face_value'
-                        ):
-                            weights = pd.to_numeric(
-                                basket.loc[yields.index, 'FaceValue'],
-                                errors='coerce',
-                            ).fillna(0.0)
-                            rate = (
-                                float(np.average(yields, weights=weights))
-                                if float(weights.sum()) > TGA_FLOOR_TOLERANCE
-                                else float(yields.mean())
-                            )
-                        else:
-                            rate = float(yields.mean())
-        else:
-            maturities = nonmarketable_params.get(
-                'interest_rate_basis_maturities',
-                [5.0, 10.0],
-            )
-            yields = [
-                evaluate_nominal_yield(
-                    maturity,
-                    yield_curve_years,
-                    yield_curve_rates,
-                    method=interpolation_method,
-                    floor_zero=floor_zero,
-                    shock=nominal_shock,
-                )
-                for maturity in maturities
-            ]
-            finite_yields = [float(value) for value in yields if not pd.isna(value)]
-            rate = float(np.mean(finite_yields)) if finite_yields else 0.0
+        rate = _nonmarketable_rate(bond_portfolio, credit_date, nonmarketable_params, yield_curve_years,
+                                 yield_curve_rates, interpolation_method, floor_zero, nominal_shock)
         factor = 0.5 if frequency == 'semi-annual' else 1.0
         credit = (
             pd.to_numeric(bond_portfolio.loc[eligible, 'FaceValue'], errors='coerce')
@@ -4132,7 +4176,7 @@ def run_simulation(
             f'after the opening date; received {num_periods} time step(s).'
         )
     print(f'--- Starting Simulation: {scenario_name} ---')
-    results_cols = ['GovSpending', 'Taxes', 'PrimaryDeficit', 'InterestPaid_Bonds', 'PrincipalPaid_Bonds', 'InterestOutlay_Period', 'InterestOutlay_Cumulative', 'PrincipalRollover_Period', 'PrincipalRollover_Cumulative', 'NewDebtIssued', 'AuctionProceeds', 'IssuanceProceedsTarget', 'IssuePriceCashGap', 'IssueDiscountCost_Period', 'IssueDiscountCost_Cumulative', 'FinancingCost_Period', 'FinancingCost_Cumulative', 'NonMarketableInterestCapitalized_Period', 'NonMarketableInterestCapitalized_Cumulative', 'TIPSInflationAccretion_Period', 'TIPSInflationAccretion_Cumulative', 'AuctionDemandShift_AvgAbs', 'AuctionDemandShift_MaxAbs', 'SecondaryDemandShift_AvgAbs', 'SecondaryDemandShift_MaxAbs', 'DebtServiceOutlay_Period', 'DebtServiceOutlay_Cumulative', 'TotalDebt_Agg', 'DebtHeld_Banks', 'DebtHeld_Private', 'DebtHeld_CB', 'DebtHeld_Foreign', 'DebtHeld_FedInternal', 'DebtHeld_TrustFunds', 'TGA', 'Reserves', 'TDC_Level', 'ReserveChange', 'TDC_Change', 'TGAChange', 'TDC_FiscalFlow', 'TDC_DebtService', 'TDC_AuctionAbsorption', 'TDC_SecondaryTrades', 'TDC_Other', 'TDC_PrincipalToDU', 'TDC_PrincipalCashToDU', 'TDC_InterestToDU', 'TDC_BillDiscountInterestToDU', 'TDC_CouponInterestToDU', 'TDC_FRNInterestToDU', 'TDC_TIPSCouponInterestToDU', 'TDC_TIPSInflationCompensationToDU', 'TDC_GrossIssuanceProceedsAbsorbedByDU', 'TDC_NetPrincipalIssuanceCashflowToDU', 'TDC_SecondaryDUToRU', 'TDC_SecondaryRUToDU', 'TDC_AuctionAbsorption_DomesticNonbank', 'TDC_AuctionAbsorption_MMF', 'TDC_AuctionAbsorption_MMFPlumbing', 'TDC_PrincipalToDU_DomesticNonbank', 'TDC_PrincipalToDU_MMF', 'TDC_PrincipalToDU_MMFPlumbing', 'TDC_PrincipalCashToDU_DomesticNonbank', 'TDC_PrincipalCashToDU_MMF', 'TDC_PrincipalCashToDU_MMFPlumbing', 'TDC_BillDiscountInterestToDU_DomesticNonbank', 'TDC_BillDiscountInterestToDU_MMF', 'TDC_CouponInterestToDU_DomesticNonbank', 'TDC_CouponInterestToDU_MMF', 'TDC_FRNInterestToDU_DomesticNonbank', 'TDC_FRNInterestToDU_MMF', 'TDC_TIPSCouponInterestToDU_DomesticNonbank', 'TDC_TIPSCouponInterestToDU_MMF', 'TDC_TIPSInflationCompensationToDU_DomesticNonbank', 'TDC_TIPSInflationCompensationToDU_MMF', 'TDC_InterestToDU_DomesticNonbank', 'TDC_InterestToDU_MMF', 'TDC_DebtService_MMFPlumbing', 'TDC_GrossIssuanceProceedsAbsorbedByDU_DomesticNonbank', 'TDC_GrossIssuanceProceedsAbsorbedByDU_MMF', 'TDC_SecondaryTrades_DomesticNonbank', 'TDC_SecondaryTrades_MMF', 'TDC_SecondaryTrades_MMFPlumbing', 'CB_TreasuryInterestCashReceived', 'CB_NetIncome', 'CB_Remittance', 'CB_DeferredAsset', 'WAM', 'DebtHeldByType_Fixed', 'DebtHeldByType_TIPS', 'DebtHeldByType_FRN', 'DebtHeldByType_NonMarketable', 'CPI_Level', 'Reference_CPI', 'CBOFundingModeActive', 'CBOPrimaryDeficitFlow', 'CBOControlledDebtTarget', 'CBOControlledDebtReference', 'ScenarioControlledDebt', 'DebtDriftFromReference', 'CashFinancingFaceIssued', 'CashFinancingProceeds', 'CBOControlledDebtPreIssuance', 'CBOControlledDebtPostIssuance', 'CBOControlledDebtTargetError', 'CBORequiredFaceIssuance', 'CBOBuybackFaceRetired', 'CBOBuybackCashPaid', 'CBOOperatingCashTarget', 'CBOCashResidual', 'CBOCashReconciliationResidual', 'CBOFiscalIncidencePolicyPresent', 'CBORemittanceCashEffect', 'CBOFedHoldingsTarget', 'CBOFedHoldingsTargetError', 'CBOFedAuctionShare', 'CBOFedSecondaryPurchaseFace', 'CBOFedSecondaryPurchaseCash', 'CBOFedSecondaryPurchaseReserveEffect', 'CBOFedSecondaryPurchaseDepositEffect', 'CBOFedSecondarySaleCash', 'CBOFedSecondarySaleReserveEffect', 'CBOFedSecondarySaleDepositEffect', 'CBOFedPrivateMaturityTDC', 'CBONetInterestDiagnostic', 'CBOTotalDeficitDiagnostic', 'CBONetInterestBridgeRows']
+    results_cols = ['GovSpending', 'Taxes', 'PrimaryDeficit', 'InterestPaid_Bonds', 'PrincipalPaid_Bonds', 'InterestOutlay_Period', 'InterestOutlay_Cumulative', 'FinancingAccrualAdjustment_Period', 'PrincipalRollover_Period', 'PrincipalRollover_Cumulative', 'NewDebtIssued', 'AuctionProceeds', 'IssuanceProceedsTarget', 'IssuePriceCashGap', 'IssueDiscountCost_Period', 'IssueDiscountCost_Cumulative', 'FinancingCost_Period', 'FinancingCost_Cumulative', 'NonMarketableInterestCapitalized_Period', 'NonMarketableInterestCapitalized_Cumulative', 'TIPSInflationAccretion_Period', 'TIPSInflationAccretion_Cumulative', 'AuctionDemandShift_AvgAbs', 'AuctionDemandShift_MaxAbs', 'SecondaryDemandShift_AvgAbs', 'SecondaryDemandShift_MaxAbs', 'DebtServiceOutlay_Period', 'DebtServiceOutlay_Cumulative', 'TotalDebt_Agg', 'DebtHeld_Banks', 'DebtHeld_Private', 'DebtHeld_CB', 'DebtHeld_Foreign', 'DebtHeld_FedInternal', 'DebtHeld_TrustFunds', 'TGA', 'Reserves', 'TDC_Level', 'ReserveChange', 'TDC_Change', 'TGAChange', 'TDC_FiscalFlow', 'TDC_DebtService', 'TDC_AuctionAbsorption', 'TDC_SecondaryTrades', 'TDC_Other', 'TDC_PrincipalToDU', 'TDC_PrincipalCashToDU', 'TDC_InterestToDU', 'TDC_BillDiscountInterestToDU', 'TDC_CouponInterestToDU', 'TDC_FRNInterestToDU', 'TDC_TIPSCouponInterestToDU', 'TDC_TIPSInflationCompensationToDU', 'TDC_GrossIssuanceProceedsAbsorbedByDU', 'TDC_NetPrincipalIssuanceCashflowToDU', 'TDC_SecondaryDUToRU', 'TDC_SecondaryRUToDU', 'TDC_AuctionAbsorption_DomesticNonbank', 'TDC_AuctionAbsorption_MMF', 'TDC_AuctionAbsorption_MMFPlumbing', 'TDC_PrincipalToDU_DomesticNonbank', 'TDC_PrincipalToDU_MMF', 'TDC_PrincipalToDU_MMFPlumbing', 'TDC_PrincipalCashToDU_DomesticNonbank', 'TDC_PrincipalCashToDU_MMF', 'TDC_PrincipalCashToDU_MMFPlumbing', 'TDC_BillDiscountInterestToDU_DomesticNonbank', 'TDC_BillDiscountInterestToDU_MMF', 'TDC_CouponInterestToDU_DomesticNonbank', 'TDC_CouponInterestToDU_MMF', 'TDC_FRNInterestToDU_DomesticNonbank', 'TDC_FRNInterestToDU_MMF', 'TDC_TIPSCouponInterestToDU_DomesticNonbank', 'TDC_TIPSCouponInterestToDU_MMF', 'TDC_TIPSInflationCompensationToDU_DomesticNonbank', 'TDC_TIPSInflationCompensationToDU_MMF', 'TDC_InterestToDU_DomesticNonbank', 'TDC_InterestToDU_MMF', 'TDC_DebtService_MMFPlumbing', 'TDC_GrossIssuanceProceedsAbsorbedByDU_DomesticNonbank', 'TDC_GrossIssuanceProceedsAbsorbedByDU_MMF', 'TDC_SecondaryTrades_DomesticNonbank', 'TDC_SecondaryTrades_MMF', 'TDC_SecondaryTrades_MMFPlumbing', 'CB_TreasuryInterestCashReceived', 'CB_NetIncome', 'CB_Remittance', 'CB_DeferredAsset', 'WAM', 'DebtHeldByType_Fixed', 'DebtHeldByType_TIPS', 'DebtHeldByType_FRN', 'DebtHeldByType_NonMarketable', 'CPI_Level', 'Reference_CPI', 'CBOFundingModeActive', 'CBOPrimaryDeficitFlow', 'CBOControlledDebtTarget', 'CBOControlledDebtReference', 'ScenarioControlledDebt', 'DebtDriftFromReference', 'CashFinancingFaceIssued', 'CashFinancingProceeds', 'CBOControlledDebtPreIssuance', 'CBOControlledDebtPostIssuance', 'CBOControlledDebtTargetError', 'CBORequiredFaceIssuance', 'CBOBuybackFaceRetired', 'CBOBuybackCashPaid', 'CBOOperatingCashTarget', 'CBOCashResidual', 'CBOCashReconciliationResidual', 'CBOFiscalIncidencePolicyPresent', 'CBORemittanceCashEffect', 'CBOFedHoldingsTarget', 'CBOFedHoldingsTargetError', 'CBOFedAuctionShare', 'CBOFedSecondaryPurchaseFace', 'CBOFedSecondaryPurchaseCash', 'CBOFedSecondaryPurchaseReserveEffect', 'CBOFedSecondaryPurchaseDepositEffect', 'CBOFedSecondarySaleCash', 'CBOFedSecondarySaleReserveEffect', 'CBOFedSecondarySaleDepositEffect', 'CBOFedPrivateMaturityTDC', 'CBONetInterestDiagnostic', 'CBOTotalDeficitDiagnostic', 'CBONetInterestBridgeRows']
     results = pd.DataFrame(index=dates, columns=results_cols, dtype=float).fillna(0.0)
     mmf_acquisition_maturities = {}
 
@@ -4369,8 +4413,6 @@ def run_simulation(
         nonmkt_rate_mats = current_nonmkt_params.get('interest_rate_basis_maturities', [5.0, 10.0])
         nonmkt_credit_freq = current_nonmkt_params.get('interest_crediting_frequency', 'semi-annual')
         rate_sensitive_p = copy.deepcopy(params.get('rate_sensitive_demand', {}))
-        financing_cost_options = copy.deepcopy(params.get('financing_cost_options', {}))
-        include_tips_inflation_accretion = bool(financing_cost_options.get('include_tips_inflation_accretion', False))
         private_mmf_split = copy.deepcopy(params.get('private_mmf_split', {}))
         mmf_deposit_pass_through = float(
             private_mmf_split.get(
@@ -4382,7 +4424,7 @@ def run_simulation(
         )
         if not np.isfinite(mmf_deposit_pass_through) or not (0.0 <= mmf_deposit_pass_through <= 1.0):
             raise ValueError('private_mmf_split.mmf_deposit_pass_through must be between 0.0 and 1.0')
-        dynamic_params_state = {'yield_curve': yield_p, 'fiscal_params': current_fiscal_params, 'tga_params': current_tga_params, 'other_flows': current_other_flows, 'sector_preferences': current_sector_prefs, 'auction_absorption_preferences': current_auction_prefs, 'secondary_target_preferences': current_secondary_prefs, 'treasury_issuance_profile': issuance_profile, 'tips_params': tips_p, 'frn_params': frn_p, 'nonmarketable_params': current_nonmkt_params, 'rate_sensitive_demand': rate_sensitive_p, 'financing_cost_options': financing_cost_options, 'simulation_period': {'enable_preference_trading': current_enable_trading}}
+        dynamic_params_state = {'yield_curve': yield_p, 'fiscal_params': current_fiscal_params, 'tga_params': current_tga_params, 'other_flows': current_other_flows, 'sector_preferences': current_sector_prefs, 'auction_absorption_preferences': current_auction_prefs, 'secondary_target_preferences': current_secondary_prefs, 'treasury_issuance_profile': issuance_profile, 'tips_params': tips_p, 'frn_params': frn_p, 'nonmarketable_params': current_nonmkt_params, 'rate_sensitive_demand': rate_sensitive_p, 'simulation_period': {'enable_preference_trading': current_enable_trading}}
     except Exception as e:
         print(f'ERROR [{scenario_name}]: Failed during parameter extraction/initialization: {e}')
         traceback.print_exc()
@@ -4407,7 +4449,6 @@ def run_simulation(
         frn_p = dynamic_params_state.get('frn_params', frn_p)
         current_nonmkt_params = dynamic_params_state.get('nonmarketable_params', current_nonmkt_params)
         rate_sensitive_p = dynamic_params_state.get('rate_sensitive_demand', rate_sensitive_p)
-        financing_cost_options = dynamic_params_state.get('financing_cost_options', financing_cost_options)
         current_yield_curve_years = yield_p.get('years', current_yield_curve_years)
         current_yield_curve_rates = yield_p.get('rates', current_yield_curve_rates)
         q_start_spending = current_fiscal_params.get('initial_weekly_spending', q_start_spending)
@@ -4432,7 +4473,6 @@ def run_simulation(
         frn_spread = frn_p.get('default_fixed_spread', frn_spread)
         nonmkt_rate_mats = current_nonmkt_params.get('interest_rate_basis_maturities', nonmkt_rate_mats)
         nonmkt_credit_freq = current_nonmkt_params.get('interest_crediting_frequency', nonmkt_credit_freq)
-        include_tips_inflation_accretion = bool(financing_cost_options.get('include_tips_inflation_accretion', include_tips_inflation_accretion))
     if cbo_funding_mode:
         cpi_start = _cbo_macro_cpi_level(cbo_inputs, cbo_scenario_id, t0, cpi_start)
     reference_cpi_start = tips_p.get('reference_cpi_start_level', cpi_start)
@@ -4610,7 +4650,7 @@ def run_simulation(
                     if params.get('fed_opening_lots') is None
                     else carried_fed_premiums(fed_cb_rows, params['fed_opening_lots'])
                 ),
-                'accrued': _fed_accrued_by_type(fed_cb_rows, t0, _fed_frn_unposted_accrual(
+                'accrued': _fed_accrued_by_type(fed_cb_rows, t0, _frn_unposted_accrual(
                     fed_cb_rows, t0, t0=t0, cbo_inputs=cbo_inputs, scenario_id=cbo_scenario_id, last_payment_date=t0,
                 )),
                 'stock': float(fed_lot_stock(fed_cb_rows).sum()),
@@ -4679,7 +4719,7 @@ def run_simulation(
             results.loc[t0, 'CBOFedSettlementScope'] = 'opening_stock_target_match_nonsettling'
     results.loc[t0, 'GovSpending'] = q_start_spending
     results.loc[t0, 'Taxes'] = q_start_taxes
-    results.loc[t0, ['PrimaryDeficit', 'InterestPaid_Bonds', 'PrincipalPaid_Bonds', 'InterestOutlay_Period', 'InterestOutlay_Cumulative', 'PrincipalRollover_Period', 'PrincipalRollover_Cumulative', 'NewDebtIssued', 'AuctionProceeds', 'IssuanceProceedsTarget', 'IssueDiscountCost_Period', 'IssueDiscountCost_Cumulative', 'FinancingCost_Period', 'FinancingCost_Cumulative', 'NonMarketableInterestCapitalized_Period', 'NonMarketableInterestCapitalized_Cumulative', 'TIPSInflationAccretion_Period', 'TIPSInflationAccretion_Cumulative', 'DebtServiceOutlay_Period', 'DebtServiceOutlay_Cumulative']] = 0.0
+    results.loc[t0, ['PrimaryDeficit', 'InterestPaid_Bonds', 'PrincipalPaid_Bonds', 'InterestOutlay_Period', 'InterestOutlay_Cumulative', 'FinancingAccrualAdjustment_Period', 'PrincipalRollover_Period', 'PrincipalRollover_Cumulative', 'NewDebtIssued', 'AuctionProceeds', 'IssuanceProceedsTarget', 'IssueDiscountCost_Period', 'IssueDiscountCost_Cumulative', 'FinancingCost_Period', 'FinancingCost_Cumulative', 'NonMarketableInterestCapitalized_Period', 'NonMarketableInterestCapitalized_Cumulative', 'TIPSInflationAccretion_Period', 'TIPSInflationAccretion_Cumulative', 'DebtServiceOutlay_Period', 'DebtServiceOutlay_Cumulative']] = 0.0
     results.loc[t0, ['ReserveChange', 'TDC_Change', 'TGAChange']] = 0.0
     results.loc[t0, 'CB_TreasuryInterestCashReceived'] = 0.0
     results.loc[t0, ['CB_NetIncome', 'CB_Remittance']] = 0.0
@@ -4719,6 +4759,53 @@ def run_simulation(
             basis = float(row.get('day_count_basis', FRN_DAY_COUNT_BASIS) or FRN_DAY_COUNT_BASIS)
             total += (float(row['benchmark_rate_decimal']) + float(frn_spread)) / basis
         return total
+
+    def financing_balance(day, last_cash_date):
+        rows = bond_portfolio.loc[bond_portfolio['Status'].eq('Active')]
+        if rows.empty:
+            return 0.0
+        # TIPS remaining in the book after contractual maturity await cash settlement.
+        # Freeze their interest base and recognize any redemption floor at maturity.
+        matured_tips = rows['SecurityType'].eq('TIPS') & rows['MaturityDate'].le(day)
+        maturity_adjustment = 0.0
+        if matured_tips.any():
+            rows = rows.copy()
+            due = rows.loc[matured_tips]
+            reference = due['MaturityDate'].map(lambda d: _reference_cpi_at_event(
+                d, opening_date=t0, reference_lag_months=ref_cpi_lag, annual_inflation=cpi_inflation,
+                results=results, cbo_reference_lookup=cbo_reference_cpi_lookup))
+            indexed = due['OriginalPrincipal'] * (reference / due['ReferenceCPI_Issue']).where(
+                due['ReferenceCPI_Issue'].gt(TGA_FLOOR_TOLERANCE), 1.0)
+            maturity_adjustment = (np.maximum(indexed, due['OriginalPrincipal']) - due['AdjustedPrincipal']).sum()
+            rows.loc[matured_tips, 'AdjustedPrincipal'] = indexed
+        remaining = (rows['MaturityDate'] - day).dt.days.clip(lower=0)
+        unamortized = (rows['IssueAmortizationPerDay'] * remaining).sum()
+        payable = accrued_interest(rows, day, fedwire=batched_settlement, issuer=True).to_numpy().sum()
+        if rows['SecurityType'].eq('FRN').any():
+            fallback = None
+            rate_path = (cbo_inputs or {}).get('frn_rate_path')
+            if not isinstance(rate_path, pd.DataFrame) or rate_path.empty:
+                fallback = _frn_reference_rate_for_date(
+                    cbo_inputs, cbo_scenario_id, day, benchmark_maturity_years=frn_benchmark_mat,
+                    yield_curve_years=current_yield_curve_years, yield_curve_rates=current_yield_curve_rates,
+                    interpolation_method=yield_interpolation_method, floor_zero=yield_floor_zero,
+                    nominal_shock=evaluated_nominal_shock)
+            payable += _frn_unposted_accrual(rows, day, t0=t0, cbo_inputs=cbo_inputs or {},
+                                             scenario_id=cbo_scenario_id, last_payment_date=last_cash_date,
+                                             fallback_yield=fallback)
+        payable += _nonmarketable_payable(rows, day, current_nonmkt_params, current_yield_curve_years,
+                                          current_yield_curve_rates, yield_interpolation_method,
+                                          yield_floor_zero, evaluated_nominal_shock)
+        return float(payable - unamortized + maturity_adjustment)
+
+    # The opening input quotes issue prices per original face. A carried forecast book
+    # instead supplies the amortization rate from each original sale, including reopenings.
+    missing_basis = bond_portfolio['IssueAmortizationPerDay'].isna()
+    if missing_basis.any():
+        opening_rows = bond_portfolio.loc[missing_basis]
+        bond_portfolio.loc[missing_basis, 'IssueAmortizationPerDay'] = _issue_amortization(
+            opening_rows, opening_rows['FaceValue'], 0.0)
+    prior_financing_balance = financing_balance(t0, t0)
     last_payment_date = dates[0]
     last_market_date = dates[0]
     if holder_target_path is not None and holder_target_path.bill_change_weights is None:
@@ -4774,7 +4861,6 @@ def run_simulation(
             frn_p = dynamic_params_state.get('frn_params', frn_p)
             current_nonmkt_params = dynamic_params_state.get('nonmarketable_params', current_nonmkt_params)
             rate_sensitive_p = dynamic_params_state.get('rate_sensitive_demand', rate_sensitive_p)
-            financing_cost_options = dynamic_params_state.get('financing_cost_options', financing_cost_options)
             current_yield_curve_years = yield_p.get('years', current_yield_curve_years)
             current_yield_curve_rates = yield_p.get('rates', current_yield_curve_rates)
             tga_target = current_tga_params.get('target_balance', tga_target)
@@ -4799,7 +4885,6 @@ def run_simulation(
             frn_spread = frn_p.get('default_fixed_spread', frn_spread)
             nonmkt_rate_mats = current_nonmkt_params.get('interest_rate_basis_maturities', nonmkt_rate_mats)
             nonmkt_credit_freq = current_nonmkt_params.get('interest_crediting_frequency', nonmkt_credit_freq)
-            include_tips_inflation_accretion = bool(financing_cost_options.get('include_tips_inflation_accretion', include_tips_inflation_accretion))
         if not yield_curve_surface.empty:
             surface_years, surface_rates, yield_curve_surface_status = curve_for_date(
                 yield_curve_surface,
@@ -4818,6 +4903,7 @@ def run_simulation(
         nonmkt_interest_capitalized_period = 0.0
         tips_inflation_accretion_period = 0.0
         cb_tips_indexation_period = 0.0
+        tips_floor_topup_period = 0.0
         cb_tips_floor_topup_period = 0.0
         auction_shift_weighted_sum = 0.0
         auction_shift_weighted_max = 0.0
@@ -4881,8 +4967,7 @@ def run_simulation(
                     # The results count every lot's indexation, so the journal must too.
                     drop_below=JOURNAL_MIN_EVENT_BIL,
                 )
-            if include_tips_inflation_accretion:
-                tips_inflation_accretion_period = indexation_changes.sum()
+            tips_inflation_accretion_period = indexation_changes.sum()
             cb_tips_mask = tips_mask & bond_portfolio['HolderType'].eq('CB')
             if cb_tips_mask.any():
                 cb_tips_indices = bond_portfolio.index[cb_tips_mask]
@@ -5233,8 +5318,7 @@ def run_simulation(
                         settlement_scope='noncash_stock_remeasurement',
                         is_intragovernmental=holder in INTRAGOV_HOLDERS,
                     )
-                    if include_tips_inflation_accretion:
-                        tips_inflation_accretion_period += event_date_correction
+                    tips_inflation_accretion_period += event_date_correction
                     if holder == 'CB':
                         cb_tips_indexation_period += event_date_correction
                     principal_payment = max(
@@ -5317,6 +5401,7 @@ def run_simulation(
                     if security_type == 'TIPS'
                     else 0.0
                 )
+                tips_floor_topup_period += tips_deflation_floor_topup
                 if holder == 'CB':
                     cb_tips_floor_topup_period += tips_deflation_floor_topup
                 if tips_deflation_floor_topup > TGA_FLOOR_TOLERANCE:
@@ -5894,6 +5979,7 @@ def run_simulation(
         actual_issued_amount = 0.0
         actual_auction_proceeds = 0.0
         issue_discount_cost_period = 0.0
+        signed_issue_gap = 0.0
         results.loc[current_date, 'IssuanceProceedsTarget'] = 0.0 if cbo_funding_mode else total_issuance_target_period
         # Period scope: a period can transfer Fed stock without issuing, and the TIPS
         # real curve must still be resolvable for that settlement.
@@ -6384,6 +6470,7 @@ def run_simulation(
                         if sec_type == 'Fixed':
                             maturity_category_val = get_maturity_category(mat_yrs, issuance_profile)
                         new_tranche = {'BondID': next_bond_id_to_assign, 'FaceValue': route_face_value, 'HolderType': holder, 'HolderSubBucket': holder_subbucket if holder == 'Private' else '', 'TDCPrincipalHolderType': holder, 'TDCPrincipalHolderSubBucket': holder_subbucket if holder == 'Private' else '', 'SecurityType': sec_type, 'IssueDate': current_date, 'MaturityDate': maturity_date, 'DatedDate': dated_date_val, 'OriginalDatedDate': dated_date_val, 'FirstInterestPaymentDate': first_interest_payment_date_val, 'InterestPaymentFrequency': interest_payment_frequency_val, 'OriginalMaturityYears': mat_yrs, 'CouponRate': coupon_rate_val, 'Status': 'Active', 'MaturityCategory': maturity_category_val, 'OriginalPrincipal': original_principal_val, 'AdjustedPrincipal': adjusted_principal_val, 'ReferenceCPI_Issue': reference_cpi_issue_val, 'IndexRatio': index_ratio_init_val, 'FixedSpread': fixed_spread_val, 'AccruedInterest_FRN': accrued_frn_val, 'BenchmarkRate_FRN': 0.0, 'LastAccrualDate': last_accrual_date_val, 'IssuePriceRatio': issue_price_ratio_val, 'IssueProceeds': issue_proceeds_val, 'IssueYieldAtIssue': issue_yield_val, 'TimeToMaturity': np.nan, 'DiscountYield': np.nan, 'CleanPrice': np.nan, 'AccruedInterest': np.nan, 'DirtyValue': np.nan, 'DirtyPriceRatio': np.nan}
+                        new_tranche['AccruedAtSale'] = route_face_value * details.get('accrued_received_per_face', 0.0)
                         new_tranche['IssueID'] = details.get('security_label')
                         if details.get('settlement_kind') == CASH_MANAGEMENT_BILL_KIND:
                             new_tranche['IsCashManagementBill'] = True
@@ -6398,6 +6485,8 @@ def run_simulation(
                             tranche_issue_cost = tranche_stock - issue_proceeds_val
                         else:
                             tranche_issue_cost = max(0.0, route_face_value - issue_proceeds_val)
+                        if not is_noncash_intragovernmental_issuance:
+                            signed_issue_gap += tranche_stock - issue_proceeds_val
                         issue_discount_cost_period += tranche_issue_cost
                         total_issued_face_by_holder[holder] += route_face_value
                         total_issued_stock_by_holder[holder] += tranche_stock
@@ -6451,6 +6540,7 @@ def run_simulation(
                     if col not in new_bonds_df.columns:
                         dtype = PORTFOLIO_DTYPES.get(col, 'object')
                         new_bonds_df[col] = pd.NA if dtype == 'Int64' else pd.NaT if dtype == 'datetime64[ns]' else np.nan
+                issued_accrued = new_bonds_df.pop('AccruedAtSale')
                 runtime_columns = list(BOND_PORTFOLIO_COLS)
                 if 'IsCashManagementBill' in new_bonds_df:
                     new_bonds_df['IsCashManagementBill'] = new_bonds_df['IsCashManagementBill'].eq(True)
@@ -6458,6 +6548,8 @@ def run_simulation(
                 new_bonds_df = new_bonds_df[runtime_columns]
                 new_bonds_df = new_bonds_df.astype(PORTFOLIO_DTYPES, errors='ignore')
                 marketable = new_bonds_df['SecurityType'].isin(PUBLIC_MARKETABLE_SECURITY_TYPES)
+                new_bonds_df['IssueAmortizationPerDay'] = _issue_amortization(
+                    new_bonds_df, fed_lot_stock(new_bonds_df), issued_accrued)
                 marketable_lots = new_bonds_df.loc[marketable]
                 new_bonds_df.loc[marketable, 'IssueID'] = fed_purchase_policy.issue_ids(marketable_lots, bill_mask(marketable_lots))
                 if bounded_handoff:
@@ -6545,8 +6637,7 @@ def run_simulation(
                 )
         results.loc[current_date, 'IssueDiscountCost_Period'] = issue_discount_cost_period
         results.loc[current_date, 'IssueDiscountCost_Cumulative'] = results.loc[prev_date, 'IssueDiscountCost_Cumulative'] + issue_discount_cost_period
-        results.loc[current_date, 'FinancingCost_Period'] = results.loc[current_date, 'InterestOutlay_Period'] + issue_discount_cost_period + nonmkt_interest_capitalized_period + tips_inflation_accretion_period
-        results.loc[current_date, 'FinancingCost_Cumulative'] = results.loc[prev_date, 'FinancingCost_Cumulative'] + results.loc[current_date, 'FinancingCost_Period']
+
         issuance_tga_change = actual_auction_proceeds
         issuance_reserve_change = -(total_issued_proceeds_by_holder.get('Banks', 0.0) + total_issued_proceeds_by_holder.get('Private', 0.0) + total_issued_proceeds_by_holder.get('Foreign', 0.0))
         issuance_deposit_change = -_effective_private_amount(
@@ -7382,7 +7473,7 @@ def run_simulation(
                         'tips': tips_coupon_interest_paid_by_holder.get('CB', 0.0),
                         'frn': frn_interest_paid_by_holder.get('CB', 0.0),
                     },
-                    'accrued_end': _fed_accrued_by_type(fed_cb_rows, current_date, _fed_frn_unposted_accrual(
+                    'accrued_end': _fed_accrued_by_type(fed_cb_rows, current_date, _frn_unposted_accrual(
                         fed_cb_rows, current_date, t0=t0, cbo_inputs=cbo_inputs, scenario_id=cbo_scenario_id,
                         last_payment_date=last_payment_date,
                     )),
@@ -7404,6 +7495,15 @@ def run_simulation(
             fed_basis = _new_fed_basis(fed_book.lots)
             if current_date.month == 9 and current_date.day == 30:
                 fed_year_end_lots.append(fed_cb_rows[BOND_PORTFOLIO_COLS].assign(date=current_date.date().isoformat()))
+        closing_balance = financing_balance(current_date, last_payment_date)
+        adjustment = (closing_balance - prior_financing_balance + tips_floor_topup_period
+                      + signed_issue_gap - issue_discount_cost_period)
+        results.loc[current_date, 'FinancingAccrualAdjustment_Period'] = adjustment
+        financing_cost = (total_interest_paid_period + issue_discount_cost_period + adjustment
+                          + nonmkt_interest_capitalized_period + tips_inflation_accretion_period)
+        results.loc[current_date, 'FinancingCost_Period'] = financing_cost
+        results.loc[current_date, 'FinancingCost_Cumulative'] = results.loc[prev_date, 'FinancingCost_Cumulative'] + financing_cost
+        prior_financing_balance = closing_balance
         results.loc[current_date, 'TDC_Change'] = adjusted_deposit_change_period
         results.loc[current_date, 'TGAChange'] = current_tga - prev_tga
         results.loc[current_date, 'TDC_FiscalFlow'] = fiscal_deposit_change
@@ -7653,7 +7753,8 @@ def run_simulation(
         'uses_legacy_sector_preferences_for_auction': uses_legacy_sector_prefs_for_auction,
         'uses_legacy_sector_preferences_for_secondary': uses_legacy_sector_prefs_for_secondary,
         'rate_sensitive_demand_enabled': bool(rate_sensitive_p.get('enabled', False)),
-        'includes_tips_inflation_accretion': bool(include_tips_inflation_accretion),
+        'includes_tips_inflation_accretion': True,
+        'financing_cost_basis': FINANCING_COST_BASIS,
         'yield_curve_surface_status': yield_curve_surface_status,
         'ratewall_primary_flow_status': (
             'aggregate_cash_proxy_from_cbo_total_deficit_less_net_interest'

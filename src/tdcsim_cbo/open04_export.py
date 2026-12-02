@@ -23,7 +23,7 @@ from typing import Any
 from uuid import uuid4
 
 from evaluated_nominal_curve import NOMINAL_EVALUATED_SHOCK_FILE
-from tdc_shared import MARKETABLE_PREFERENCE_CATEGORIES
+from tdc_shared import FINANCING_COST_BASIS, MARKETABLE_PREFERENCE_CATEGORIES
 
 from ._json import (
     canonical_json_bytes,
@@ -101,9 +101,6 @@ _END_DATE = OPEN04_END_DATE
 _CLOCK_ID = OPEN04_AGGREGATION_CLOCK_ID
 _CLAIM_STATUS = "scenario_not_forecast_not_causal_not_optimization"
 _CUMULATIVE_BASIS = "since_simulation_origin"
-_FINANCING_COST_BASIS = (
-    "nominal_model_cost_incurred_within_simulation_horizon"
-)
 _FINANCING_COST_UNITS = "billions_of_nominal_dollars"
 _ANNUAL_SOURCE_FILE = "tdcsim_annual_economic_summary.csv.gz"
 _TOLERANCE = 1e-7
@@ -132,11 +129,13 @@ TDC_PATH_COLUMNS = (
     "cumulative_overlap_cashflow_bil",
     "cumulative_tdc_change_ex_overlap_bil",
     "interest_outlay_bil",
+    "financing_accrual_adjustment_bil",
     "issue_discount_cost_bil",
     "nonmarketable_interest_capitalized_bil",
     "tips_inflation_accretion_bil",
     "modeled_financing_cost_bil",
     "cumulative_interest_outlay_bil",
+    "cumulative_financing_accrual_adjustment_bil",
     "cumulative_issue_discount_cost_bil",
     "cumulative_nonmarketable_interest_capitalized_bil",
     "cumulative_tips_inflation_accretion_bil",
@@ -1778,6 +1777,7 @@ def _read_verified_annual_rows(
         "overlap_cashflow_bil",
         "tdc_change_ex_overlap_bil",
         "interest_outlay_bil",
+        "financing_accrual_adjustment_bil",
         "issue_discount_cost_bil",
         "nonmarketable_interest_capitalized_bil",
         "tips_inflation_accretion_bil",
@@ -1790,6 +1790,7 @@ def _read_verified_annual_rows(
             "cumulative_tdc_change_ex_overlap_bil"
         ),
         "interest_outlay_bil": "cumulative_interest_outlay_bil",
+        "financing_accrual_adjustment_bil": "cumulative_financing_accrual_adjustment_bil",
         "issue_discount_cost_bil": (
             "cumulative_issue_discount_cost_bil"
         ),
@@ -1893,6 +1894,7 @@ def _read_verified_annual_rows(
         )
         finance_components = (
             row["interest_outlay_bil"]
+            + row["financing_accrual_adjustment_bil"]
             + row["issue_discount_cost_bil"]
             + row["nonmarketable_interest_capitalized_bil"]
             + row["tips_inflation_accretion_bil"]
@@ -1916,6 +1918,7 @@ def _read_verified_annual_rows(
         )
         cumulative_finance_components = (
             row["cumulative_interest_outlay_bil"]
+            + row["cumulative_financing_accrual_adjustment_bil"]
             + row["cumulative_issue_discount_cost_bil"]
             + row[
                 "cumulative_nonmarketable_interest_capitalized_bil"
@@ -1930,7 +1933,7 @@ def _read_verified_annual_rows(
             ),
         )
         for column, expected in (
-            ("modeled_financing_cost_basis", _FINANCING_COST_BASIS),
+            ("modeled_financing_cost_basis", FINANCING_COST_BASIS),
             ("modeled_financing_cost_units", _FINANCING_COST_UNITS),
             ("cumulative_basis", _CUMULATIVE_BASIS),
         ):
@@ -2958,6 +2961,7 @@ def _tdc_export_row(
             "cumulative_tdc_change_ex_overlap_bil"
         ],
         "interest_outlay_bil": annual["interest_outlay_bil"],
+        "financing_accrual_adjustment_bil": annual["financing_accrual_adjustment_bil"],
         "issue_discount_cost_bil": annual["issue_discount_cost_bil"],
         "nonmarketable_interest_capitalized_bil": annual[
             "nonmarketable_interest_capitalized_bil"
@@ -2971,6 +2975,9 @@ def _tdc_export_row(
         "cumulative_interest_outlay_bil": annual[
             "cumulative_interest_outlay_bil"
         ],
+        "cumulative_financing_accrual_adjustment_bil": annual[
+            "cumulative_financing_accrual_adjustment_bil"
+        ],
         "cumulative_issue_discount_cost_bil": annual[
             "cumulative_issue_discount_cost_bil"
         ],
@@ -2983,7 +2990,7 @@ def _tdc_export_row(
         "cumulative_modeled_financing_cost_bil": annual[
             "cumulative_modeled_financing_cost_bil"
         ],
-        "modeled_financing_cost_basis": _FINANCING_COST_BASIS,
+        "modeled_financing_cost_basis": FINANCING_COST_BASIS,
         "modeled_financing_cost_units": _FINANCING_COST_UNITS,
         "cumulative_basis": _CUMULATIVE_BASIS,
         "tdc_amount_basis": TDC_AMOUNT_BASIS,

@@ -34,6 +34,19 @@ def test_declared_prevalued_tips_book_needs_no_carry(tmp_path: Path, modeled: bo
     pd.testing.assert_frame_equal(value_opening_tips(book, tmp_path, simulation_start_date=start), book)
 
 
+def test_source_tips_amortizes_real_issue_quote_on_original_par(tmp_path: Path) -> None:
+    start = "2026-06-21"
+    contract = {"date_range": {"opening_state_date": start},
+                "opening_portfolio_construction": {"tips_cpi_detail_index_date": start}}
+    (tmp_path / "source_contract_smoke.json").write_text(json.dumps(contract))
+    book = pd.DataFrame([{"SecurityType": "TIPS", "IssueDate": "2026-01-01", "MaturityDate": "2027-01-01",
+                          "OriginalPrincipal": 100.0, "AdjustedPrincipal": 110.0,
+                          "IssueProceeds": 107.8, "IssuePriceRatio": 0.98}])
+    valued = value_opening_tips(book, tmp_path, simulation_start_date=start)
+    assert valued.loc[0, "IssueAmortizationPerDay"] == pytest.approx(2.0 / 365)
+    pd.testing.assert_frame_equal(valued.drop(columns="IssueAmortizationPerDay"), book)
+
+
 def test_enrich_opening_tips_values_original_par_at_the_close(tmp_path: Path) -> None:
     cpi_detail = tmp_path / "tips_cpi.csv"
     pd.DataFrame(

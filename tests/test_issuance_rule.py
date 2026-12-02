@@ -883,6 +883,9 @@ def test_fiscal_year_close_settles_on_the_last_business_day_and_the_weekend_is_s
         if row.IssueDate == pd.Timestamp("2026-10-30") and round(row.OriginalMaturityYears * 365.25) <= bill_days(CASH_MANAGEMENT_BILL_WEEKS) + 3:
             assert row.Status == "Matured"
             assert row.MaturityDate.date() == bill_maturity(row.IssueDate.date(), CASH_MANAGEMENT_BILL_WEEKS)
+            assert row.IssueAmortizationPerDay == pytest.approx(
+                (row.FaceValue - row.IssueProceeds) / (row.MaturityDate - row.IssueDate).days
+            )
             cmb_face += float(row.FaceValue)
             continue
         key = (

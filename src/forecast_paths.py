@@ -1265,7 +1265,7 @@ def _rebuild_fed_receivable(portfolio: pd.DataFrame, day: pd.Timestamp, *, openi
 
     from fed_income import accrued_interest
     from simulation_calendar import is_fedwire_business_day
-    from sim_engine import _cbo_period_end_lookup, _fed_frn_unposted_accrual
+    from sim_engine import _cbo_period_end_lookup, _frn_unposted_accrual
 
     held = portfolio["HolderType"].astype(str).eq("CB")
     if "Status" in portfolio.columns:
@@ -1281,7 +1281,7 @@ def _rebuild_fed_receivable(portfolio: pd.DataFrame, day: pd.Timestamp, *, openi
     while day > opening_day and not is_fedwire_business_day(last_open.date()):
         last_open -= pd.Timedelta(days=1)
     scenario_id = str(frn_frame["scenario_id"].iloc[0]) if not frn_frame.empty else ""
-    return receivable + _fed_frn_unposted_accrual(
+    return receivable + _frn_unposted_accrual(
         fed, day, t0=opening_day, scenario_id=scenario_id, last_payment_date=max(last_open, opening_day),
         cbo_inputs={"frn_rate_path": frn_frame, "frn_rate_path_date_lookup": _cbo_period_end_lookup(frn_frame)}
         if not frn_frame.empty else {},

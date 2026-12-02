@@ -104,6 +104,7 @@ BOUNDED_SUMMARY_COLUMNS = [
     "PrincipalPaid_Bonds",
     "InterestOutlay_Period",
     "IssueDiscountCost_Period",
+    "FinancingAccrualAdjustment_Period",
     "NonMarketableInterestCapitalized_Period",
     "TIPSInflationAccretion_Period",
     "FinancingCost_Period",

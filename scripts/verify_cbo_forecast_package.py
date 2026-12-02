@@ -1236,6 +1236,13 @@ def _verify_partial_interest_financing_diagnostic(root: Path, run_metrics: Mappi
         tips_indexation = _sum(source_rows, "TIPSInflationAccretion_Period")
         nonmarketable = _sum(source_rows, "NonMarketableInterestCapitalized_Period")
         interest_related_proxy = coupon_cash + bill_discount + tips_indexation + nonmarketable
+        if "FinancingCost_Period" in source_rows[0] or "financing_accrual_adjustment_bil" in row:
+            adjustment = _sum(source_rows, "FinancingAccrualAdjustment_Period")
+            _assert_close("net-interest accrual adjustment", _csv_float(row, "financing_accrual_adjustment_bil"),
+                          adjustment, NUMERIC_TOLERANCE)
+            interest_related_proxy += adjustment
+            _assert_close("accrued financing cost", _sum(source_rows, "FinancingCost_Period"),
+                          interest_related_proxy, NUMERIC_TOLERANCE)
         _assert_close("net-interest coupon cash", _csv_float(row, "coupon_cash_interest_bil"), coupon_cash, NUMERIC_TOLERANCE)
         _assert_close(
             "net-interest issuance discount booked at issue",

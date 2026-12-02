@@ -437,6 +437,13 @@ def test_a_reopening_keeps_the_reopened_notes_terms_and_sells_at_market(tmp_path
     assert set(july["CouponRate"]) == {0.03}
     # Two months of accrued 3% coupon plus a discount to par at the higher market yield.
     assert (july["IssuePriceRatio"] < 1.0).all()
+    issue = pd.Timestamp("2026-07-15")
+    dated = pd.Timestamp("2026-05-15")
+    next_coupon = pd.Timestamp("2026-11-15")
+    received = july.FaceValue * 0.03 / 2 * (issue - dated).days / (next_coupon - dated).days
+    assert july.IssueAmortizationPerDay.to_numpy() == pytest.approx(
+        ((july.FaceValue - july.IssueProceeds + received) / (july.MaturityDate - issue).dt.days).to_numpy()
+    )
     assert set(pd.to_datetime(august["MaturityDate"])) == {pd.Timestamp("2036-08-15")}
     assert set(pd.to_datetime(august["DatedDate"])) == {pd.Timestamp("2026-08-15")}
     assert not (august["CouponRate"] == 0.03).all()

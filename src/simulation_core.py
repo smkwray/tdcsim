@@ -120,6 +120,7 @@ def _process_loaded_initial_portfolio(initial_bonds_df_global, base_config):
                 'IssuePriceRatio',
                 'IssueProceeds',
                 'IssueYieldAtIssue',
+                'IssueAmortizationPerDay',
                 'TimeToMaturity',
                 'DiscountYield',
                 'CleanPrice',
@@ -160,6 +161,7 @@ def _process_loaded_initial_portfolio(initial_bonds_df_global, base_config):
         'IssuePriceRatio',
         'IssueProceeds',
         'IssueYieldAtIssue',
+        'IssueAmortizationPerDay',
         'InterestPaymentFrequency',
     ]
     for col in num_cols:

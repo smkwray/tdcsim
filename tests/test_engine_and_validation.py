@@ -740,7 +740,7 @@ class TestOptionalEnhancements:
         assert shocked_period['DebtHeld_Banks'] > shocked_period['DebtHeld_DomesticNonBanks']
         assert shocked_results.attrs['run_metadata']['rate_sensitive_demand_enabled'] is True
 
-    def test_optional_tips_accretion_enters_financing_cost(self):
+    def test_tips_accretion_enters_financing_cost_with_legacy_config(self):
         tips_bond = make_bond_row(
             BondID=901,
             SecurityType='TIPS',
@@ -782,19 +782,13 @@ class TestOptionalEnhancements:
             scenario_name='tips_accretion_on',
         )
 
-        assert baseline_results['TIPSInflationAccretion_Period'].sum() == pytest.approx(0.0, abs=1e-12)
-        assert enhanced_results['TIPSInflationAccretion_Period'].sum() > 0.0
-        cumulative_delta = (
-            enhanced_results.iloc[-1]['FinancingCost_Cumulative']
-            - baseline_results.iloc[-1]['FinancingCost_Cumulative']
-        )
-        assert cumulative_delta == pytest.approx(
-            enhanced_results.iloc[-1]['TIPSInflationAccretion_Cumulative'], rel=1e-6
-        )
+        assert enhanced_results['TIPSInflationAccretion_Period'].sum() > 0
+        pd.testing.assert_series_equal(baseline_results['FinancingCost_Period'], enhanced_results['FinancingCost_Period'])
         enhanced_data = enhanced_results.iloc[1:]
         component_sum = (
             enhanced_data['InterestOutlay_Period']
             + enhanced_data['IssueDiscountCost_Period']
+            + enhanced_data['FinancingAccrualAdjustment_Period']
             + enhanced_data['NonMarketableInterestCapitalized_Period']
             + enhanced_data['TIPSInflationAccretion_Period']
         )
@@ -1327,7 +1321,7 @@ class TestAccountingIdentities:
         assert (data['TDC_Change'] - decomp_sum).abs().max() < 1e-6
 
     def test_financing_cost_identity(self):
-        """FinancingCost_Period must equal sum of its 3 components row-wise."""
+        """FinancingCost_Period must equal sum of its accrual components row-wise."""
         params = minimal_params()
         params['fiscal_params']['initial_weekly_spending'] = 120.0
         params['fiscal_params']['initial_weekly_taxes'] = 100.0
@@ -1341,6 +1335,7 @@ class TestAccountingIdentities:
         component_sum = (
             data['InterestOutlay_Period']
             + data['IssueDiscountCost_Period']
+            + data['FinancingAccrualAdjustment_Period']
             + data['NonMarketableInterestCapitalized_Period']
         )
         diff = (data['FinancingCost_Period'] - component_sum).abs()

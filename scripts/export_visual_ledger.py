@@ -58,6 +58,7 @@ FISCAL_POLICY = Path("compile/compiled/forecast_inputs/tdcsim_fiscal_incidence_p
 ANNUAL_SUMMARY = Path("outputs/tdcsim_annual_economic_summary.csv.gz")
 # Fiscal-year cumulative financing cost in the run's annual summary -> the engine's daily flow.
 FINANCING_COST_COLUMNS = {
+    "cumulative_financing_accrual_adjustment_bil": "FinancingAccrualAdjustment_Period",
     "cumulative_interest_outlay_bil": "InterestOutlay_Period",
     "cumulative_issue_discount_cost_bil": "IssueDiscountCost_Period",
     "cumulative_nonmarketable_interest_capitalized_bil": "NonMarketableInterestCapitalized_Period",
@@ -399,7 +400,7 @@ def build_fiscal(run_dir: Path, results: pd.DataFrame, policy_id: str) -> tuple[
 def build_financing_cost(run_dir: Path, results: pd.DataFrame) -> tuple[pd.Series, dict[str, Any]]:
     """Cumulative modeled financing cost since the opening, on the basis of the run's annual summary.
 
-    Sums the engine's daily cost flows and requires the running totals, and each of the four
+    Sums the engine's daily cost flows and requires the running totals, and each of the
     components, to equal the annual summary (the source of the scenario-family export) at every
     fiscal-year end.
     """
@@ -548,9 +549,8 @@ Produced by `scripts/export_visual_ledger.py`; provenance and hashes are in `rec
   that are outstanding at the end of the day. `principal_paid`, `coupon_interest_paid` (cash
   coupons and floating-rate interest; bill interest is the discount, paid within principal at
   maturity) and `gross_face_issued` are daily flows. `cumulative_financing_cost` is the run's
-  modeled financing cost since the opening: cash interest paid, issue discount (face minus cash
-  proceeds, booked at settlement, which is how bill interest enters), capitalized nonmarketable
-  interest and TIPS inflation accretion; `receipt.json` gives the split at the last day.
+  modeled financing cost since the opening: accrued coupon and floating interest, amortized issue discounts and premiums,
+  nonmarketable interest and TIPS principal adjustments; `receipt.json` gives the split at the last day.
 
 ## Holder split
 Holders: `fed` (Federal Reserve), `banks`, `foreign`, `mmf` (money-market funds) and

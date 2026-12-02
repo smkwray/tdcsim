@@ -931,6 +931,7 @@ def test_bounded_cbo_sink_matches_legacy_short_fixture(tmp_path: Path) -> None:
     )
     assert row["cumulative_modeled_financing_cost_bil"] == pytest.approx(
         row["interest_outlay_bil"]
+        + row["financing_accrual_adjustment_bil"]
         + row["issue_discount_cost_bil"]
         + row["nonmarketable_interest_capitalized_bil"]
         + row["tips_inflation_accretion_bil"]
@@ -962,7 +963,7 @@ def test_bounded_cbo_sink_matches_legacy_short_fixture(tmp_path: Path) -> None:
     )
     assert (
         row["modeled_financing_cost_basis"]
-        == "nominal_model_cost_incurred_within_simulation_horizon"
+        == "nominal_interest_accrued_within_simulation_horizon"
     )
     assert row["modeled_financing_cost_units"] == "billions_of_nominal_dollars"
     assert row["cumulative_basis"] == "since_simulation_origin"

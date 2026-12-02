@@ -245,6 +245,8 @@ RESULT_COLUMNS = [
     "NewDebtIssued",
     "AuctionProceeds",
     "IssueDiscountCost_Period",
+    "FinancingAccrualAdjustment_Period",
+    "FinancingCost_Period",
     "InterestPaid_Bonds",
     "NonMarketableInterestCapitalized_Period",
     "PrimaryDeficit",
@@ -1199,7 +1201,7 @@ def build_modeled_net_interest_diagnostics(
         bill_discount = float(group["IssueDiscountCost_Period"].sum())
         tips_accretion = float(group["TIPSInflationAccretion_Period"].sum())
         nonmarketable_capitalized = float(group["NonMarketableInterestCapitalized_Period"].sum())
-        interest_related_proxy = coupon_cash + bill_discount + tips_accretion + nonmarketable_capitalized
+        interest_related_proxy = float(group["FinancingCost_Period"].sum())
         diagnostic = build_net_interest_diagnostic(
             cbo_net_interest_bil=cbo_by_fy[fiscal_year_int],
             modeled_net_interest_bil=interest_related_proxy,
@@ -1216,6 +1218,7 @@ def build_modeled_net_interest_diagnostics(
                 "fiscal_year_end": str(group["Date"].max().date()),
                 "rows": int(len(group)),
                 "coupon_cash_interest_bil": coupon_cash,
+                "financing_accrual_adjustment_bil": float(group["FinancingAccrualAdjustment_Period"].sum()),
                 "issuance_discount_booked_at_issue_proxy_bil": bill_discount,
                 "tips_principal_indexation_bil": tips_accretion,
                 "nonmarketable_interest_capitalized_bil": nonmarketable_capitalized,
@@ -1747,7 +1750,6 @@ def build_engine_params(
             "default_real_coupon_rate": 0.005,
         },
         "frn_params": {"benchmark_maturity_years": 0.25, "default_fixed_spread": 0.0013},
-        "financing_cost_options": {"include_tips_inflation_accretion": True},
         "simulation_period": {"enable_preference_trading": False},
         "initial_bonds_df": initial_portfolio,
         "events": [],

@@ -1863,6 +1863,8 @@ def _annual_rows(
                 ],
                 "interest_outlay_bil": interest,
                 "issue_discount_cost_bil": discount,
+                "financing_accrual_adjustment_bil": 0.0,
+                "cumulative_financing_accrual_adjustment_bil": 0.0,
                 "nonmarketable_interest_capitalized_bil": nonmarketable,
                 "tips_inflation_accretion_bil": tips,
                 "modeled_financing_cost_bil": cost,
@@ -1880,7 +1882,7 @@ def _annual_rows(
                     "cost"
                 ],
                 "modeled_financing_cost_basis": (
-                    "nominal_model_cost_incurred_within_simulation_horizon"
+                    "nominal_interest_accrued_within_simulation_horizon"
                 ),
                 "modeled_financing_cost_units": (
                     "billions_of_nominal_dollars"

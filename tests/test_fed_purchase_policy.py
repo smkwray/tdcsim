@@ -44,6 +44,7 @@ def _buy(book, amount, budget=None):
 
 def test_purchases_preserve_pro_rata_sellers_book_stock_and_cash_in_either_row_order():
     book = _book(_lot(1, "Banks", 60.0, 80), _lot(2, "Private", 10.0, 80), _lot(3, "Foreign", 30.0, 80))
+    book["IssueAmortizationPerDay"] = [0.01, 0.02, 0.03]
     after, stock, sellers, private, cash, operation = _buy(book, 12.0, budget=4)
     reversed_after, *other = _buy(book.iloc[::-1].reset_index(drop=True), 12.0, budget=4)
     pd.testing.assert_frame_equal(after, reversed_after)
@@ -51,6 +52,8 @@ def test_purchases_preserve_pro_rata_sellers_book_stock_and_cash_in_either_row_o
     assert after.loc[[1, 2, 3], "FaceValue"].tolist() == pytest.approx([52.8, 8.8, 26.4])
     assert stock == pytest.approx(12.0)
     assert after.loc[4, "FaceValue"] == pytest.approx(stock)
+    assert after.loc[4, "IssueAmortizationPerDay"] == pytest.approx(0.12 * 0.06)
+    assert after.IssueAmortizationPerDay.sum() == pytest.approx(0.06)
     assert after["FaceValue"].sum() == pytest.approx(book["FaceValue"].sum())
     assert after["IssueProceeds"].sum() == pytest.approx(book["IssueProceeds"].sum())
     assert sellers["Banks"] == pytest.approx(0.60 * cash)

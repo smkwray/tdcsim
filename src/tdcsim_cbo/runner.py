@@ -903,7 +903,6 @@ def build_runtime_params(
             "default_real_coupon_rate": 0.005,
         },
         "frn_params": {"benchmark_maturity_years": 0.25, "default_fixed_spread": 0.0013},
-        "financing_cost_options": {"include_tips_inflation_accretion": True},
         "simulation_period": {"enable_preference_trading": False},
         "rate_sensitive_demand": {"enabled": False},
         "initial_bonds_df": initial_portfolio,

@@ -334,6 +334,8 @@ def execute_preference_trades(
         if modified_portfolio.loc[original_tranche_idx, 'SecurityType'] == 'FRN' and seller_tranche_face_value > TGA_FLOOR_TOLERANCE:
             frn_accrued_to_transfer = seller_frn_accrued_before_trade * (face_value_to_trade / seller_tranche_face_value)
         _proportional_fields = ['OriginalPrincipal', 'AdjustedPrincipal', 'IssueProceeds']
+        if 'IssueAmortizationPerDay' in modified_portfolio:
+            _proportional_fields.append('IssueAmortizationPerDay')
         _seller_orig_vals = {}
         for _fld in _proportional_fields:
             _v = modified_portfolio.loc[original_tranche_idx, _fld]
@@ -355,7 +357,7 @@ def execute_preference_trades(
                 modified_portfolio.loc[original_tranche_idx, 'AccruedInterest_FRN'] = max(0.0, seller_frn_accrued_before_trade - frn_accrued_to_transfer)
             for _fld in _proportional_fields:
                 _orig = _seller_orig_vals[_fld]
-                if abs(_orig) > TGA_FLOOR_TOLERANCE:
+                if _fld == 'IssueAmortizationPerDay' or abs(_orig) > TGA_FLOOR_TOLERANCE:
                     modified_portfolio.loc[original_tranche_idx, _fld] = _orig * (1.0 - _transfer_ratio)
             if not existing_buyer_tranche.empty:
                 buyer_idx = existing_buyer_tranche.index[0]
@@ -370,7 +372,7 @@ def execute_preference_trades(
                         modified_portfolio.loc[buyer_idx, 'LastAccrualDate'] = modified_portfolio.loc[original_tranche_idx, 'LastAccrualDate']
                 for _fld in _proportional_fields:
                     _orig = _seller_orig_vals[_fld]
-                    if abs(_orig) > TGA_FLOOR_TOLERANCE:
+                    if _fld == 'IssueAmortizationPerDay' or abs(_orig) > TGA_FLOOR_TOLERANCE:
                         _cur = modified_portfolio.loc[buyer_idx, _fld]
                         _cur = 0.0 if pd.isna(_cur) else float(_cur)
                         modified_portfolio.loc[buyer_idx, _fld] = _cur + _orig * _transfer_ratio

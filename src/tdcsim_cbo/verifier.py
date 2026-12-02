@@ -105,7 +105,7 @@ from .process_watchdog import THREAD_LIMIT_ENVIRONMENT_VARIABLES
 from fed_income import FED_INCOME_RESULT_COLUMNS
 from tips_indexation import value_opening_tips
 import holder_targets
-from tdc_shared import INTRAGOV_HOLDERS, PRIVATE_SUBBUCKET_MMF
+from tdc_shared import FINANCING_COST_BASIS, INTRAGOV_HOLDERS, PRIVATE_SUBBUCKET_MMF
 from .runtime_identity import (
     assert_loaded_distribution_modules,
     distribution_identity,
@@ -233,6 +233,7 @@ _BOUNDED_TDC_SUMMARY_RESULT_BRIDGES = {
 }
 _BOUNDED_FINANCE_RESULT_BRIDGES = {
     "interest_outlay_bil": "InterestOutlay_Period",
+    "financing_accrual_adjustment_bil": "FinancingAccrualAdjustment_Period",
     "issue_discount_cost_bil": "IssueDiscountCost_Period",
     "nonmarketable_interest_capitalized_bil": (
         "NonMarketableInterestCapitalized_Period"
@@ -4186,6 +4187,7 @@ def _cross_check_bounded_flow_bridges(
         )
         values = {
             "interest_outlay_bil": float(payment[period]),
+            "financing_accrual_adjustment_bil": float(results[period]["FinancingAccrualAdjustment_Period"]),
             # The compact issuance reducer nets premiums and discounts within
             # a fixed taxonomy key.  It proves a lower bound above, but the
             # retained daily engine value is the exact gross-positive cost.
@@ -4475,6 +4477,7 @@ def _verify_bounded_annual(
                 "overlap_cashflow_bil": 0.0,
                 "tdc_change_ex_overlap_bil": 0.0,
                 "interest_outlay_bil": 0.0,
+                "financing_accrual_adjustment_bil": 0.0,
                 "issue_discount_cost_bil": 0.0,
                 "nonmarketable_interest_capitalized_bil": 0.0,
                 "tips_inflation_accretion_bil": 0.0,
@@ -4501,6 +4504,7 @@ def _verify_bounded_annual(
         "overlap_cashflow_bil": 0.0,
         "tdc_change_ex_overlap_bil": 0.0,
         "interest_outlay_bil": 0.0,
+        "financing_accrual_adjustment_bil": 0.0,
         "issue_discount_cost_bil": 0.0,
         "nonmarketable_interest_capitalized_bil": 0.0,
         "tips_inflation_accretion_bil": 0.0,
@@ -4593,6 +4597,7 @@ def _verify_bounded_annual(
 
         finance_columns = (
             "interest_outlay_bil",
+            "financing_accrual_adjustment_bil",
             "issue_discount_cost_bil",
             "nonmarketable_interest_capitalized_bil",
             "tips_inflation_accretion_bil",
@@ -4623,6 +4628,7 @@ def _verify_bounded_annual(
         cumulative["modeled_financing_cost_bil"] += modeled
         for column, cumulative_column in (
             ("interest_outlay_bil", "cumulative_interest_outlay_bil"),
+            ("financing_accrual_adjustment_bil", "cumulative_financing_accrual_adjustment_bil"),
             (
                 "issue_discount_cost_bil",
                 "cumulative_issue_discount_cost_bil",
@@ -4653,9 +4659,7 @@ def _verify_bounded_annual(
             cumulative["modeled_financing_cost_bil"],
             label="bounded annual cumulative modeled financing cost",
         )
-        if row.get("modeled_financing_cost_basis") != (
-            "nominal_model_cost_incurred_within_simulation_horizon"
-        ):
+        if row.get("modeled_financing_cost_basis") != FINANCING_COST_BASIS:
             raise VerificationError(
                 "bounded annual modeled financing-cost basis is unsupported"
             )

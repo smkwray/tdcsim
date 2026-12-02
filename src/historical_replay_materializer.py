@@ -660,6 +660,7 @@ def materialize_portfolio(
                 _numeric_from_columns(merged, "IssueProceeds", default=np.nan).notna(),
                 allocation * issue_price_ratio,
             ),
+            "IssueAmortizationPerDay": _numeric_from_columns(merged, "IssueAmortizationPerDay", default=np.nan) * scale,
             "IssueYieldAtIssue": issue_yield,
             "TimeToMaturity": np.nan,
             "DiscountYield": np.nan,

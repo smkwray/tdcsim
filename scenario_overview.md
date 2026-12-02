@@ -58,7 +58,7 @@ The isolation scenarios allow the following attribution for the compound scenari
 
 Interpret these configuration-runner comparisons under the following assumptions. The CBO runner has its own daily calendar and baseline-bound input contract, documented in [the downstream quick start](examples/cbo_downstream_quickstart.md).
 
-1. **By default, TIPS inflation accretion is excluded from financing cost.** When `cpi_annual_inflation > 0`, TIPS principal grows via index-ratio adjustment, but this accretion is not recorded in `FinancingCost_Period` unless `financing_cost_options.include_tips_inflation_accretion` is enabled. The shipped configuration leaves it off because baseline inflation is zero.
+1. **Financing cost accrues over the borrowing period.** Coupon interest accumulates between payment dates. Each issue or reopening amortizes its clean discount or premium in equal daily amounts from sale to maturity. This gives bills and cash-management bills a daily cost and requires only issue proceeds, contractual dates and accrued interest received. It approximates the interest method on longer securities. A buyer's accrued interest offsets the next coupon. FRNs earn the daily index plus spread, and TIPS earn their real coupon on indexed principal plus the change in principal, including the redemption floor. The opening book uses its stated issue basis. Secondary trades preserve Treasury's original financing cost across holders.
 
 2. **Fixed-rate and TIPS coupon aggregation requires short steps.** The engine pays at most one fixed-rate or TIPS coupon per tranche per step. An interval containing multiple coupon dates can therefore undercount payments; weekly steps avoid that case for the semiannual schedule. Floating-rate notes accrue day by day and use a dated benchmark path when supplied. Coarse frequency settings remain guarded because other within-period ordering is approximate.
 
@@ -66,6 +66,6 @@ Interpret these configuration-runner comparisons under the following assumptions
 
 4. **Secondary trading is single-pass per period.** When preference trading is enabled, the engine executes at most one bond trade per seller/buyer/category pair per period. Large imbalances take several periods to resolve. (Preference trading is disabled in the shipped configuration.)
 
-5. **Nonmarketable interest uses declared credit dates.** Semiannual crediting checks June 30 and December 31 across every year spanned by a step; annual crediting uses December 31. The credited rate follows the configured rate-setting rule.
+5. **Nonmarketable interest uses declared credit dates.** Semiannual crediting checks June 30 and December 31 across every year spanned by a step; annual crediting uses December 31. Between credit dates, the liability accrues at the current rate under the crediting rule. A rate revision changes the estimated interest payable, and capitalization settles it at the actual credit-date rate.
 
 6. **Loaded portfolio validation.** With `mode: file`, required fields must be complete and parseable. Unknown security and holder labels raise instead of being converted to defaults.

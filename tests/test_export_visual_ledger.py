@@ -118,13 +118,13 @@ def test_daily_financing_cost_matches_the_fiscal_year_totals_the_family_reports(
     import export_visual_ledger as ledger
 
     dates = pd.to_datetime(["2026-06-21", "2026-09-30", "2026-10-01", "2027-09-30"])
-    flows = {"InterestOutlay_Period": [0.0, 1.0, 2.0, 3.0], "IssueDiscountCost_Period": [0.0, 0.5, 0.0, 0.5],
+    flows = {"FinancingAccrualAdjustment_Period": [0.0] * 4, "InterestOutlay_Period": [0.0, 1.0, 2.0, 3.0], "IssueDiscountCost_Period": [0.0, 0.5, 0.0, 0.5],
              "NonMarketableInterestCapitalized_Period": [0.0] * 4, "TIPSInflationAccretion_Period": [0.0, 0.1, 0.1, 0.1]}
     results = pd.DataFrame(flows, index=pd.Index(dates, name="Date"))
     results["FinancingCost_Period"] = results.sum(axis=1)
     annual = pd.DataFrame({
         "period_end": ["2026-09-30", "2027-09-30"],
-        "cumulative_interest_outlay_bil": [1.0, 6.0], "cumulative_issue_discount_cost_bil": [0.5, 1.0],
+        "cumulative_financing_accrual_adjustment_bil": [0.0, 0.0], "cumulative_interest_outlay_bil": [1.0, 6.0], "cumulative_issue_discount_cost_bil": [0.5, 1.0],
         "cumulative_nonmarketable_interest_capitalized_bil": [0.0, 0.0],
         "cumulative_tips_inflation_accretion_bil": [0.1, 0.3], "cumulative_modeled_financing_cost_bil": [1.6, 7.3],
     })
@@ -134,7 +134,7 @@ def test_daily_financing_cost_matches_the_fiscal_year_totals_the_family_reports(
     cumulative, checks = ledger.build_financing_cost(tmp_path, results)
     assert cumulative.tolist() == pytest.approx([0.0, 1.6, 3.7, 7.3])
     assert checks["components_bil"] == pytest.approx({
-        "interest_outlay": 6.0, "issue_discount_cost": 1.0, "nonmarketable_interest_capitalized": 0.0,
+        "financing_accrual_adjustment": 0.0, "interest_outlay": 6.0, "issue_discount_cost": 1.0, "nonmarketable_interest_capitalized": 0.0,
         "tips_inflation_accretion": 0.3, "modeled_financing_cost": 7.3})
     # A cost flow the annual summary does not carry (here on the opening day) breaks the basis.
     results.loc[dates[0], ["InterestOutlay_Period", "FinancingCost_Period"]] = 0.2

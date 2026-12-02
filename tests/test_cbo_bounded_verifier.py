@@ -273,17 +273,19 @@ def _compact_rows() -> dict[str, list[dict[str, Any]]]:
         cumulative_overlap_cashflow_bil=0.0,
         cumulative_tdc_change_ex_overlap_bil=1.0,
         interest_outlay_bil=0.0,
+        financing_accrual_adjustment_bil=0.0,
         issue_discount_cost_bil=0.0,
         nonmarketable_interest_capitalized_bil=0.0,
         tips_inflation_accretion_bil=0.0,
         modeled_financing_cost_bil=0.0,
         cumulative_interest_outlay_bil=0.0,
+        cumulative_financing_accrual_adjustment_bil=0.0,
         cumulative_issue_discount_cost_bil=0.0,
         cumulative_nonmarketable_interest_capitalized_bil=0.0,
         cumulative_tips_inflation_accretion_bil=0.0,
         cumulative_modeled_financing_cost_bil=0.0,
         modeled_financing_cost_basis=(
-            "nominal_model_cost_incurred_within_simulation_horizon"
+            "nominal_interest_accrued_within_simulation_horizon"
         ),
         modeled_financing_cost_units="billions_of_nominal_dollars",
         cumulative_basis="since_simulation_origin",
@@ -537,6 +539,7 @@ def _package(
         "PrincipalPaid_Bonds",
         "InterestOutlay_Period",
         "IssueDiscountCost_Period",
+        "FinancingAccrualAdjustment_Period",
         "NonMarketableInterestCapitalized_Period",
         "TIPSInflationAccretion_Period",
         "FinancingCost_Period",
@@ -918,6 +921,13 @@ def test_bounded_commitment_sequence_tamper_fails_after_hash_refresh(
     _refresh_artifact(root, manifest, rows, "commitments")
 
     with pytest.raises(VerificationError, match="sequence is discontinuous"):
+        _verify_bounded_outputs(root, manifest, results)
+
+
+def test_bounded_verifier_rejects_cash_total_after_accrual(tmp_path: Path) -> None:
+    root, manifest, results, rows = _package(tmp_path)
+    results.loc[results["Date"].eq(END), "FinancingAccrualAdjustment_Period"] = -0.25
+    with pytest.raises(VerificationError, match="daily-result financing identity disagrees"):
         _verify_bounded_outputs(root, manifest, results)
 
 

@@ -2510,7 +2510,6 @@ def build_ratewall_config(
         "nonmarketable_params": {"interest_rate_basis_maturities": [5.0, 10.0], "interest_crediting_frequency": "semi-annual", "initial_holder": "TrustFunds", "rate_setting_method": "yield_curve_points"},
         "other_flows": {"reserve_transfer": 0.0, "cb_net_expense": 0.0, "money_minting_transfers": 0.0},
         "rate_sensitive_demand": {"enabled": False, "min_multiplier": 0.25, "anchor_maturity_years": 5.0, "slope_short_maturity_years": 2.0, "slope_long_maturity_years": 10.0, "auction": {}, "secondary": {}},
-        "financing_cost_options": {"include_tips_inflation_accretion": False},
         "ratewall_contract": {
             "enabled": True,
             "output_dir": str(contract_output_dir.relative_to(output_path.parent)),

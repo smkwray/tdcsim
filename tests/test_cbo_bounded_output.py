@@ -797,22 +797,23 @@ def test_financing_reducer_derives_total_and_rejects_missing_scalar() -> None:
     closing = {
         "InterestOutlay_Period": 1.0,
         "IssueDiscountCost_Period": 2.0,
+        "FinancingAccrualAdjustment_Period": -1.5,
         "NonMarketableInterestCapitalized_Period": 3.0,
         "TIPSInflationAccretion_Period": 4.0,
-        "FinancingCost_Period": 10.0,
+        "FinancingCost_Period": 8.5,
     }
     row = _financing_row(closing, "2026-09-20", "2026-09-30")
 
-    assert row["modeled_financing_cost_bil"] == pytest.approx(10.0)
+    assert row["modeled_financing_cost_bil"] == pytest.approx(8.5)
     assert row["component_identity_error_bil"] == pytest.approx(0.0)
     assert _financing_row(
-        {**closing, "FinancingCost_Period": 11.0},
+        {**closing, "FinancingCost_Period": 10.0},
         "2026-09-20",
         "2026-09-30",
-    )["component_identity_error_bil"] == pytest.approx(1.0)
-    with pytest.raises(BoundedEvidenceError, match="InterestOutlay_Period"):
+    )["component_identity_error_bil"] == pytest.approx(1.5)
+    with pytest.raises(BoundedEvidenceError, match="FinancingAccrualAdjustment_Period"):
         _financing_row(
-            {key: value for key, value in closing.items() if key != "InterestOutlay_Period"},
+            {key: value for key, value in closing.items() if key != "FinancingAccrualAdjustment_Period"},
             "2026-09-20",
             "2026-09-30",
         )
@@ -858,6 +859,7 @@ def test_annual_reducer_carries_across_full_and_partial_fiscal_years(
             financing={
                 "interest_outlay_bil": financing_cost,
                 "issue_discount_cost_bil": 0.0,
+                "financing_accrual_adjustment_bil": 0.0,
                 "nonmarketable_interest_capitalized_bil": 0.0,
                 "tips_inflation_accretion_bil": 0.0,
                 "modeled_financing_cost_bil": financing_cost,
