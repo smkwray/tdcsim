@@ -237,7 +237,8 @@ def _month_index_to_date(month_index: np.ndarray, day_of_month: np.ndarray, mont
     return (first + pd.to_timedelta(days - 1, unit="D")).to_numpy()
 
 
-def accrued_interest(rows: pd.DataFrame, day, *, fedwire=True, issuer=False) -> pd.DataFrame:
+def accrued_interest(rows: pd.DataFrame, day, *, fedwire=True, issuer=False, paid_through=None,
+                     due_principal=None) -> pd.DataFrame:
     """Accrued interest per row at the close of ``day``, split by type.
 
     Fixed and TIPS coupons accrue on the engine's schedule: semiannual on the maturity
@@ -245,6 +246,9 @@ def accrued_interest(rows: pd.DataFrame, day, *, fedwire=True, issuer=False) -> 
     business day when that date is closed. A coupon still awaiting payment stays in the
     receivable. FRN interest is the engine's own accrued balance. Bills accrue nothing
     here; their discount is carried as a negative premium.
+
+    A coupon dated after ``paid_through`` is also still owed. ``due_principal(rows, due)``
+    gives TIPS principal at the due date, which fixes the amount of a coupon awaiting payment.
     """
 
     day = pd.Timestamp(day).normalize()
@@ -305,10 +309,18 @@ def accrued_interest(rows: pd.DataFrame, day, *, fedwire=True, issuer=False) -> 
     unique_prev = np.unique(prev)
     settles = {value: np.datetime64(next_fedwire_business_day(pd.Timestamp(value).date()), "ns") for value in unique_prev}
     paid_by = np.array([settles[value] for value in prev], dtype="datetime64[ns]")
-    pending = fedwire & (paid_by > day.to_datetime64()) & (prev > issued) & (prev >= dated.to_numpy())
+    unpaid = fedwire & (paid_by > day.to_datetime64())
+    if paid_through is not None:
+        unpaid |= prev > pd.Timestamp(paid_through).normalize().to_datetime64()
+    pending = unpaid & (prev > issued) & (prev >= dated.to_numpy())
     if issuer:
         pending &= (np.isnat(first) | (prev >= first) | (prev == maturity.to_numpy()))
-    accrued = half * fraction + np.where(pending, half, 0.0)
+    due_half = half
+    if due_principal is not None and (tips & pending).any():
+        due_half = half.copy()
+        held = tips & pending
+        due_half[held] = np.asarray(due_principal(sub.loc[held], prev[held]), dtype=float) * coupon[bearing][held] / 2.0
+    accrued = half * fraction + np.where(pending, due_half, 0.0)
     out.loc[sub.index[~tips], "coupon"] = accrued[~tips]
     out.loc[sub.index[tips], "tips"] = accrued[tips]
     return out
