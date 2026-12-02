@@ -184,3 +184,27 @@ def test_cash_and_positions_match_the_pre_accrual_run(tmp_path):
     ]:
         exported = pd.read_csv(StringIO(frame.to_csv()), index_col=0)
         assert sha256(exported.to_csv(float_format='%.8f', lineterminator='\n').encode()).hexdigest() == digest
+
+
+def test_basket_rate_accrual_does_not_depend_on_how_often_it_is_evaluated():
+    # The only basket security is four years from maturity on January 4, 2025, and leaves the
+    # four-year basket the next day, so January 2-4 earn 4% and January 5-8 earn nothing. One
+    # evaluation over the week must give what seven daily evaluations give.
+    book = pd.DataFrame({
+        'SecurityType': ['NonMarketable', 'Fixed'], 'Status': ['Active', 'Active'], 'FaceValue': [100.0, 50.0],
+        'IssueDate': pd.to_datetime(['2024-12-31', '2024-01-04']),
+        'MaturityDate': pd.to_datetime([None, '2029-01-04']),
+    })
+    params = {'rate_setting_method': 'avg_outstanding_marketable_yield', 'marketable_basket_min_remaining_maturity': 4.0}
+
+    def inputs_on(day):
+        return 'flat', (params, [1.0, 30.0], [0.04, 0.04])
+
+    def earned(since, day):
+        return sim_engine._nonmarketable_earned(book, pd.Timestamp(since), pd.Timestamp(day), 'semi-annual',
+                                                inputs_on, 'linear', False, None)
+
+    days = pd.date_range('2025-01-01', '2025-01-08')
+    by_day = sum(earned(a, b) for a, b in zip(days[:-1], days[1:]))
+    assert by_day == pytest.approx(100 * .04 / 2 / 181 * 3)
+    assert earned('2025-01-01', '2025-01-08') == pytest.approx(by_day)

@@ -1684,3 +1684,13 @@ def test_loaded_initial_portfolio_rejects_missing_malformed_and_unknown_values()
     unknown.loc[0, 'SecurityType'] = 'MysteryBond'
     with pytest.raises(ValueError, match='unknown SecurityType'):
         _process_loaded_initial_portfolio(unknown, {})
+
+
+def test_validation_rejects_options_the_engine_would_ignore():
+    from tdc_validation import validate_financing_cost_options, validate_issuance_profile
+
+    assert validate_financing_cost_options({'include_tips_inflation_accretion': True}) == []
+    assert any('must be true' in e for e in validate_financing_cost_options({'include_tips_inflation_accretion': False}))
+    profile = {'bills': {'share': 1.0}, 'tenor_transfer': {'kind': 'nominal', 'from_tenors': [30], 'to_tenor': 2,
+                                                          'path': [{'date': '2026-06-21', 'fraction': 0.5}]}}
+    assert any('bill_share_target_v1' in e for e in validate_issuance_profile(profile))

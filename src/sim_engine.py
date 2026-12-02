@@ -3988,7 +3988,8 @@ def _nonmarketable_earned(portfolio, since, day, frequency, inputs_on, method, f
 
     ``inputs_on(d)`` returns a key and the parameters and curve in effect on ``d``. Consecutive
     days with the same key earn at one rate, measured on the last of them, so the interest does
-    not depend on how often the run closes.
+    not depend on how often the run closes. The basket-yield method's rate also depends on each
+    basket security's remaining maturity, so under it every day earns at its own day's rate.
     """
     rows = portfolio.loc[portfolio['SecurityType'].eq('NonMarketable')]
     if frequency not in {'annual', 'semi-annual'} or rows.empty or day <= since:
@@ -4010,7 +4011,8 @@ def _nonmarketable_earned(portfolio, since, day, frequency, inputs_on, method, f
         while since < through:
             key, inputs = inputs_on(since + one_day)
             end = since + one_day
-            while end < through and inputs_on(end + one_day)[0] == key:
+            daily = inputs[0].get('rate_setting_method') == 'avg_outstanding_marketable_yield'
+            while not daily and end < through and inputs_on(end + one_day)[0] == key:
                 end += one_day
             rate = _nonmarketable_rate(portfolio, end, *inputs, method, floor, shock)
             earned += float((eligible['FaceValue'] * (share(end) - share(since))).sum()) * rate * factor

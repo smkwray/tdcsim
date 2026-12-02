@@ -353,6 +353,8 @@ def validate_issuance_profile(issuance_profile: dict, label: str = 'treasury_iss
         return [f"{label} must be a mapping."]
     if is_rule_profile(issuance_profile):
         return validate_rule_profile(issuance_profile, label=label)
+    if 'tenor_transfer' in issuance_profile:
+        errors.append(f"{label}.tenor_transfer applies only under the bill_share_target_v1 issuance rule.")
 
     fixed_remainder_sum = 0.0
     for cat in MATURITY_CATEGORIES:
@@ -663,6 +665,11 @@ def validate_financing_cost_options(params: dict, label: str = 'financing_cost_o
                 f"{label} contains unexpected key '{key}'. "
                 f"Valid keys: {sorted(_VALID_FINANCING_COST_OPTION_KEYS)}"
             )
+    if params.get('include_tips_inflation_accretion', True) is not True:
+        errors.append(
+            f"{label}.include_tips_inflation_accretion must be true: financing cost always "
+            "accrues TIPS principal growth."
+        )
     return errors
 
 

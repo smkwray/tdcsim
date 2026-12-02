@@ -647,7 +647,6 @@ def test_disabled_optional_blocks_preserve_simulation_results():
         'auction': {},
         'secondary': {},
     }
-    disabled['financing_cost_options'] = {'include_tips_inflation_accretion': False}
 
     baseline_results, baseline_portfolio = run_simulation(
         baseline, '2025-01-01', '2025-03-01', freq='W', scenario_name='baseline_disabled_compare'
