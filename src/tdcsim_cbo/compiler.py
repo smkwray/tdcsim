@@ -65,6 +65,8 @@ from .transforms.rates import (
     apply_cpi_override,
     apply_frn_override,
     apply_nominal_yield_curve_override,
+    apply_cbo_bill_quote_shock,
+    nominal_shock_at_tenor_bp,
     apply_tips_real_yield_override,
 )
 
@@ -750,6 +752,18 @@ def _apply_overrides(
             nominal_rows = apply_nominal_yield_curve_override(rows, override, replacement_rows=replacement)
             _write_csv(nominal_surface_path, nominal_rows, preferred_header=header)
             changed.add(INPUT_FILES["nominal_yield_curve"])
+            # The 13-week bill is priced from the macro discount quote rather
+            # than the par surface. Carry the same short-end scenario shock to
+            # that quote; zero-short-end and baseline inputs remain untouched.
+            if override.get("mode") in {"parallel_bp", "key_rate_bp"}:
+                short_shock_bp = nominal_shock_at_tenor_bp(override, 0.25)
+                macro_path = forecast_inputs_dir / "tdcsim_macro_forecast_path.csv"
+                if short_shock_bp != 0.0 and macro_path.is_file():
+                    macro_rows, macro_header = _read_csv(macro_path)
+                    output = apply_cbo_bill_quote_shock(macro_rows, short_shock_bp)
+                    if output != macro_rows:
+                        _write_csv(macro_path, output, preferred_header=macro_header)
+                        changed.add(macro_path.name)
     elif _needs_nominal_rows(overrides, coupling):
         nominal_rows, _ = _read_csv(forecast_inputs_dir / INPUT_FILES["nominal_yield_curve"])
 

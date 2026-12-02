@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
-from math import log
+from math import isnan, log
 from typing import Any
+
+from bill_quote_basis import CBO_3M_BILL_DAYS, discount_rate_to_investment_rate
 
 
 Row = dict[str, Any]
@@ -55,6 +57,47 @@ def apply_nominal_yield_curve_override(
     if mode == "anchor_path_file":
         raise TransformError("anchor_path_file requires compiler-level yield-curve reconstruction")
     raise TransformError(f"unsupported nominal_yield_curve mode: {mode}")
+
+
+def nominal_shock_at_tenor_bp(override: Mapping[str, Any], tenor_years: float) -> float:
+    """Return the constant nominal shock at one tenor in the override's own units."""
+
+    mode = _required_mode(override)
+    if mode == "parallel_bp":
+        return _number(override, "shock_bp")
+    if mode == "key_rate_bp":
+        return _interpolated_bp(
+            tenor_years, _shock_points(override),
+            str(override.get("interpolation") or "log_tenor_linear"),
+        )
+    raise TransformError(f"constant nominal shock required, got {mode}")
+
+
+def apply_cbo_bill_quote_shock(rows: Iterable[Mapping[str, Any]], shock_bp: float) -> list[Row]:
+    """Carry a nominal 3-month shock into CBO's 91-day discount-basis bill quote.
+
+    The engine prices 13-week bills from this explicit macro quote. Shift its
+    investment-rate equivalent and convert back, preserving the quote basis.
+    A zero shock leaves all values and provenance exactly unchanged.
+    """
+
+    if shock_bp == 0.0:
+        return [dict(row) for row in rows]
+    out: list[Row] = []
+    for row in rows:
+        quote = row.get("cbo_3m_tbill_rate_pct")
+        if quote in (None, "") or isnan(float(quote)):
+            out.append(dict(row))
+            continue
+        discount = float(quote) / 100.0
+        investment = discount_rate_to_investment_rate(discount, CBO_3M_BILL_DAYS) + shock_bp / 10000.0
+        inverse_denominator = 365.0 + CBO_3M_BILL_DAYS * investment
+        if inverse_denominator <= 0.0:
+            raise TransformError("3-month bill shock implies invalid investment-rate quote")
+        new = dict(row)
+        new["cbo_3m_tbill_rate_pct"] = 100.0 * 360.0 * investment / inverse_denominator
+        out.append(_mark(new, "nominal_curve_3m_quote_coupling"))
+    return out
 
 
 def apply_frn_override(

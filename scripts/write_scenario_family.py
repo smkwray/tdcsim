@@ -47,6 +47,7 @@ for path in (PROJECT_ROOT / "src", PROJECT_ROOT / "scripts"):
 import holder_targets as ht  # noqa: E402
 from simulation_calendar import previous_securities_business_day  # noqa: E402
 from tdcsim_cbo import CboBaselinePackage, CboScenarioSpec  # noqa: E402
+from tdcsim_cbo.transforms.rates import nominal_shock_at_tenor_bp  # noqa: E402
 from tdcsim_cbo._json import canonical_json_sha256, sha256_file, write_json  # noqa: E402
 from tdc_shared import (  # noqa: E402
     HOLDER_TYPES, MARKETABLE_PREFERENCE_CATEGORIES, PRIVATE_AUCTION_SUBBUCKETS, PRIVATE_SUBBUCKET_MMF_ADDED,
@@ -61,7 +62,7 @@ DEBT_STOCK_FILE = "tdcsim_debt_stock_path.csv"
 ITEM_KEYS = frozenset({
     "role", "scenario_id", "label", "notes", "holder_shift", "bill_share_change", "bill_holder_shift",
     "bill_buyer_shift", "fed_holdings_change", "key_rate_shocks_bp", "rate_path", "mmf_deposit_pass_through",
-    "holder_position_target", "mmf_added_position_settlement", "tenor_transfer",
+    "holder_position_target", "mmf_added_position_settlement", "tenor_transfer", "link_frn_to_key_rate",
 })
 SUBKEYS = {
     "bill_holder_shift": frozenset({"absorbers", "stock_control"}),
@@ -719,6 +720,16 @@ def family_scenarios(
             raise ValueError(f"{item['role']}: declare a key-rate shock or a rate path, not both")
         if item.get("key_rate_shocks_bp"):
             overrides["nominal_yield_curve"] = nominal_curve_override(item["key_rate_shocks_bp"])
+        if "link_frn_to_key_rate" in item:
+            if item["link_frn_to_key_rate"] is not True or not item.get("key_rate_shocks_bp"):
+                raise ValueError(f"{item['role']}: link_frn_to_key_rate must be true and needs key_rate_shocks_bp")
+            # Shift the existing explicit FRN path, preserving its dates, spread
+            # convention and opening contracts. The nominal knots are the one
+            # authority for the change in the 13-week reset assumption.
+            overrides["frn_benchmark"] = {
+                "mode": "parallel_bp",
+                "shock_bp": nominal_shock_at_tenor_bp(overrides["nominal_yield_curve"], 0.25),
+            }
         if item.get("rate_path"):
             if runs_root is None or output_dir is None or not shift:
                 raise ValueError(f"{item['role']}: a rate path needs a holder shift, source runs and an output directory")
