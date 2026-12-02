@@ -14,6 +14,7 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -22,6 +23,7 @@ from issuance_calibration import (
     CALIBRATION_FILE,
     CALIBRATION_SCHEMA_VERSION,
     SETTLEMENT_CALENDAR,
+    MAX_TENOR_TRANSFER_FRACTION,
     IssuanceCalibrationError,
     bill_issuance_amount,
     build_auction_calibration,
@@ -30,6 +32,7 @@ from issuance_calibration import (
     engine_rule_profile,
     normalize_target_path,
     target_for_date,
+    transfer_tenor_allocations,
 )
 from sim_engine import (
     _bill_share_allocations,
@@ -836,6 +839,60 @@ def test_fiscal_close_transfer_never_changes_unnamed_tenors(passed) -> None:
     assert shifted == pytest.approx(expected)
 
 
+def test_transfer_never_takes_a_donor_allocation_below_the_issuance_tolerance() -> None:
+    """A donor allocation that would issue keeps an amount that issues. Even the largest
+    allowed fraction leaves a dust allocation under the tolerance at which issuance is
+    dropped; that donor keeps its calibrated amount for the day, so its auction is never
+    cancelled. Larger allocations move the full fraction."""
+
+    from tdc_shared import TGA_FLOOR_TOLERANCE
+
+    profile = _rule_profile(0.2)
+    profile["tenor_transfer"] = {
+        "kind": "nominal", "from_tenors": [10, 30], "to_tenor": 2,
+        "path": [{"date": "2026-06-21", "fraction": MAX_TENOR_TRANSFER_FRACTION}],
+    }
+    dust = 50.0 * TGA_FLOOR_TOLERANCE
+    allocations = [
+        (("Fixed", 2.0), "Fixed", 2.0, None, 10.0),
+        (("Fixed", 10.0), "Fixed", 10.0, None, dust),
+        (("Fixed", 30.0), "Fixed", 30.0, None, 20.0),
+    ]
+    shifted = {item[0]: item[-1] for item in transfer_tenor_allocations(allocations, profile, "2026-08-03")}
+    assert shifted[("Fixed", 10.0)] == dust
+    assert shifted[("Fixed", 30.0)] == pytest.approx(20.0 * (1.0 - MAX_TENOR_TRANSFER_FRACTION))
+    assert shifted[("Fixed", 30.0)] > TGA_FLOOR_TOLERANCE
+    assert shifted[("Fixed", 2.0)] == pytest.approx(10.0 + 20.0 * MAX_TENOR_TRANSFER_FRACTION)
+    assert sum(shifted.values()) == pytest.approx(30.0 + dust)
+
+
+def test_fiscal_close_need_goes_to_a_cash_management_bill_when_open_bills_have_no_weight() -> None:
+    """All calibrated bill weight is on the 4-week bill. After its last auction before the
+    fiscal close only the 13-week bill, with zero weight, still settles; spreading the
+    stranded need by weight would divide by zero, and giving it to the 13-week would change
+    a tenor the calibration never issues. It goes to a cash-management bill on the close."""
+
+    from sim_engine import _CASH_MANAGEMENT_BILL_KEY, _decide_and_settle_pending
+
+    day = pd.Timestamp("2026-09-30")
+    profile = engine_rule_profile(
+        target_path=[{"date": None, "bill_share_target": 0.2}],
+        bill_terms=[{"weeks": 4, "share": 1.0}, {"weeks": 13, "share": 0.0}, {"weeks": 26, "share": 0.0}],
+        coupon_terms=FIXTURE_COUPON_TERMS, settlement_calendar=FIXTURE_SETTLEMENT_CALENDAR,
+    )
+    thirteen = ("bill", 13.0)
+    last = {("bill", 4.0): day - pd.Timedelta(days=1), thirteen: day, ("bill", 26.0): day - pd.Timedelta(days=1)}
+    pending = {}
+    settled, early = _decide_and_settle_pending(
+        pending, need=90.0, issuance_profile=profile,
+        pre_issuance_position=(1000.0, 900.0), due_keys=[thirteen],
+        projected_tga_without_settlement=500.0, current_date=day, last_settlements=last,
+        fiscal_close_today=True,
+    )
+    assert early == 0.0 and pending == {}
+    assert {key: amount for key, _, _, _, amount in settled} == pytest.approx({_CASH_MANAGEMENT_BILL_KEY: 90.0})
+
+
 def _reopening_calendar_params(tmp_path: Path, fraction: float) -> dict:
     """The fixture securities on the registry calendar: 10- and 30-year bonds are new in
     August and reopened in July and September, so the book opens with their May issues."""
@@ -871,13 +928,15 @@ def _reopening_calendar_params(tmp_path: Path, fraction: float) -> dict:
 
 def test_transfer_keeps_donor_auctions_so_reopenings_follow_the_latest_issue(tmp_path: Path) -> None:
     """A reopening sells more of the tenor's latest new issue. A transfer that cancelled
-    the August bond auctions would leave September reopening the May issues, so a full
-    transfer is rejected; any smaller one still holds each auction, and September
-    reopens August."""
+    the August bond auctions would leave September reopening the May issues. A fraction
+    of 0.9999999999999999 leaves each donor a residual below the issuance tolerance, which
+    cancels those auctions as surely as 1 does, so fractions above 0.99 are rejected; at
+    the largest fraction allowed each auction is still held and September reopens August."""
 
-    with pytest.raises(IssuanceCalibrationError, match="below 1"):
-        _reopening_calendar_params(tmp_path / "full", 1.0)
-    params = _reopening_calendar_params(tmp_path / "partial", 0.99)
+    for fraction in (1.0, 0.9999999999999999, float(np.nextafter(MAX_TENOR_TRANSFER_FRACTION, 1.0))):
+        with pytest.raises(IssuanceCalibrationError, match="at most 0.99"):
+            _reopening_calendar_params(tmp_path / "full", fraction)
+    params = _reopening_calendar_params(tmp_path / "partial", MAX_TENOR_TRANSFER_FRACTION)
     _, portfolio = run_simulation(params, ENGINE_START, ENGINE_END, freq="D", scenario_name="baseline")
     issued = _new_issues(portfolio)
     for years, may, august in [(10.0, "2036-05-15", "2036-08-15"), (30.0, "2056-05-15", "2056-08-15")]:
