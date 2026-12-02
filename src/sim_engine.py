@@ -3983,12 +3983,18 @@ def _nonmarketable_credit_dates(frequency, after, through):
             if after < (credit := pd.Timestamp(year, month, 30 if month == 6 else 31)) <= through]
 
 
-def _nonmarketable_earned(portfolio, since, day, params, years, rates, method, floor, shock):
-    """Interest earned over (since, day] toward the following credits, at this close's rate."""
-    frequency = str(params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
+def _nonmarketable_earned(portfolio, since, day, frequency, inputs_on, method, floor, shock):
+    """Interest earned over (since, day] toward the following credits, each day at its own rate.
+
+    ``inputs_on(d)`` returns a key and the parameters and curve in effect on ``d``. Consecutive
+    days with the same key earn at one rate, measured on the last of them, so the interest does
+    not depend on how often the run closes.
+    """
     rows = portfolio.loc[portfolio['SecurityType'].eq('NonMarketable')]
     if frequency not in {'annual', 'semi-annual'} or rows.empty or day <= since:
         return 0.0
+    factor = 0.5 if frequency == 'semi-annual' else 1.0
+    one_day = pd.Timedelta(days=1)
     earned = 0.0
     while since < day:
         following = _nonmarketable_credit_dates(frequency, since, since + pd.DateOffset(years=1))[0]
@@ -3998,10 +4004,15 @@ def _nonmarketable_earned(portfolio, since, day, params, years, rates, method, f
         start = eligible['IssueDate'].fillna(previous).clip(lower=previous)
         length = (following - start).dt.days.where(lambda days: days.gt(0))
         share = lambda date: ((date - start).dt.days.clip(lower=0) / length).clip(upper=1.0)
-        earned += float((eligible['FaceValue'] * (share(through) - share(since))).sum())
-        since = through
-    rate = _nonmarketable_rate(portfolio, day, params, years, rates, method, floor, shock)
-    return earned * rate * (0.5 if frequency == 'semi-annual' else 1.0)
+        while since < through:
+            key, inputs = inputs_on(since + one_day)
+            end = since + one_day
+            while end < through and inputs_on(end + one_day)[0] == key:
+                end += one_day
+            rate = _nonmarketable_rate(portfolio, end, *inputs, method, floor, shock)
+            earned += float((eligible['FaceValue'] * (share(end) - share(since))).sum()) * rate * factor
+            since = end
+    return earned
 
 
 def _issue_amortization(rows, clean_issue_stock, accrued_received):
@@ -4784,6 +4795,15 @@ def run_simulation(
         ratio = np.where(issue_cpi > TGA_FLOOR_TOLERANCE, reference / np.where(issue_cpi > 0, issue_cpi, 1.0), 1.0)
         return rows['OriginalPrincipal'].to_numpy(dtype=float) * ratio
 
+    surface_curves = {}
+
+    def surface_curve(day):
+        """The surface curve in effect on ``day``, looked up once per day; callers get copies."""
+        if day not in surface_curves:
+            surface_curves[day] = curve_for_date(yield_curve_surface, day, scenario_id=surface_scenario_id)
+        years, rates, status = surface_curves[day]
+        return list(years), list(rates), status
+
     def financing_balance(day, last_cash_date, closed=None):
         """Interest owed less unamortized discount at ``day``. Past ``closed``, the last
         simulated close, no payment or credit is made: the balance accrues through ``day``."""
@@ -4823,16 +4843,15 @@ def run_simulation(
             payable += _frn_unposted_accrual(rows, day, t0=t0, cbo_inputs=cbo_inputs or {},
                                              scenario_id=cbo_scenario_id, last_payment_date=last_cash_date,
                                              fallback_yield=fallback)
-        # Each close adds the interest earned since the last at its own rate; a credit
-        # capitalized through the close starts the next period.
+        # Each close adds the interest earned since the last, each day at its own rate; a
+        # credit capitalized through the close starts the next period.
         owed, since = nonmarketable_accrued
         frequency = str(current_nonmkt_params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
         credits = _nonmarketable_credit_dates(frequency, since, closed)
         if credits:
             owed, since = 0.0, credits[-1]
-        owed += _nonmarketable_earned(rows, since, day, current_nonmkt_params, current_yield_curve_years,
-                                      current_yield_curve_rates, yield_interpolation_method,
-                                      yield_floor_zero, evaluated_nominal_shock)
+        owed += _nonmarketable_earned(rows, since, day, frequency, nonmarketable_rate_inputs,
+                                      yield_interpolation_method, yield_floor_zero, evaluated_nominal_shock)
         if day == closed:
             nonmarketable_accrued = (owed, day)
         return float(payable + owed - unamortized + maturity_adjustment)
@@ -4845,6 +4864,36 @@ def run_simulation(
         opening_rows = bond_portfolio.loc[missing_basis]
         bond_portfolio.loc[missing_basis, 'IssueAmortizationPerDay'] = _issue_amortization(
             opening_rows, opening_rows['FaceValue'], 0.0)
+    # Nonmarketable rate inputs by date. An event takes effect on its own date and a surface
+    # curve on its curve date, between closes and past the last one; days through the opening
+    # use the opening's inputs.
+    rate_state = copy.deepcopy({key: dynamic_params_state[key] for key in ('yield_curve', 'nonmarketable_params')})
+    rate_timeline = [(t0, copy.deepcopy(current_nonmkt_params), list(current_yield_curve_years),
+                      list(current_yield_curve_rates))]
+    for event_date in sorted(scheduled_events):
+        actions = [action for action in scheduled_events[event_date] if action['path_keys'][0] in rate_state]
+        if event_date > t0 and actions:
+            apply_event_actions(actions, rate_state, scenario_name, event_date)
+            rate_timeline.append((
+                event_date, copy.deepcopy(rate_state['nonmarketable_params']),
+                list(rate_state['yield_curve'].get('years', rate_timeline[-1][2])),
+                list(rate_state['yield_curve'].get('rates', rate_timeline[-1][3])),
+            ))
+    rate_timeline_dates = [entry[0] for entry in rate_timeline]
+
+    def nonmarketable_rate_inputs(day):
+        if day <= t0:
+            return 'opening', rate_timeline[0][1:]
+        index = bisect.bisect_right(rate_timeline_dates, day) - 1
+        _, rate_params, years, rates = rate_timeline[index]
+        curve = None
+        if not yield_curve_surface.empty:
+            surface_years, surface_rates, _ = surface_curve(day)
+            if surface_years and surface_rates:
+                years, rates = surface_years, surface_rates
+                curve = (tuple(years), tuple(rates))
+        return (index, curve), (rate_params, years, rates)
+
     opening_frequency = str(current_nonmkt_params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
     opening_credits = _nonmarketable_credit_dates(opening_frequency, t0 - pd.DateOffset(years=1), t0)
     nonmarketable_accrued = (0.0, opening_credits[-1] if opening_credits else t0)
@@ -4929,11 +4978,7 @@ def run_simulation(
             nonmkt_rate_mats = current_nonmkt_params.get('interest_rate_basis_maturities', nonmkt_rate_mats)
             nonmkt_credit_freq = current_nonmkt_params.get('interest_crediting_frequency', nonmkt_credit_freq)
         if not yield_curve_surface.empty:
-            surface_years, surface_rates, yield_curve_surface_status = curve_for_date(
-                yield_curve_surface,
-                current_date,
-                scenario_id=surface_scenario_id,
-            )
+            surface_years, surface_rates, yield_curve_surface_status = surface_curve(current_date)
             if surface_years and surface_rates:
                 current_yield_curve_years = surface_years
                 current_yield_curve_rates = surface_rates

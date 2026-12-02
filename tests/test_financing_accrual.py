@@ -96,6 +96,22 @@ def test_nonmarketable_rate_cut_applies_from_its_date_without_restating_earlier_
     assert daily.loc['2025-04-01':].to_numpy() == pytest.approx([100 * .02 / 2 / 181] * 5)
 
 
+@pytest.mark.parametrize('end', ['2025-04-06', '2025-04-02'])
+def test_weekly_nonmarketable_accrual_dates_a_rate_cut_as_the_daily_run_does(end):
+    # The 2% rate takes effect April 1. The weekly closes are Sundays, March 30 and April 6:
+    # the April 6 close must keep March 31 at 4%, and a run ending Thursday, April 2, after
+    # the last close must give April 1 and 2 the 2% rate. Both match the daily run.
+    cut = {'date': '2025-04-01', 'actions': [{'parameter_path': 'yield_curve.rates', 'new_value': [0.02] * 8}]}
+    terms = dict(SecurityType='NonMarketable', HolderType='TrustFunds', IssueDate=pd.Timestamp('2024-12-31'),
+                 MaturityDate=pd.Timestamp('2025-12-31'), CouponRate=0., events=[cut])
+    cost = {freq: single_security('2025-01-05', end, freq, **terms).FinancingCost_Cumulative.iloc[-1]
+            for freq in ('D', 'W')}
+    after_cut = (pd.Timestamp(end) - pd.Timestamp('2025-03-31')).days
+    expected = 100 / 2 / 181 * (85 * .04 + after_cut * .02)
+    assert cost['D'] == pytest.approx(expected)
+    assert cost['W'] == pytest.approx(cost['D'], rel=1e-12)
+
+
 def test_tips_coupon_awaiting_payment_keeps_its_due_date_index(tmp_path, monkeypatch):
     # The coupon due Saturday, August 15, is paid Monday at Saturday's index. Reference CPI
     # rises 0.05% a day. Without the coupon, cash through Sunday and principal are the same,
