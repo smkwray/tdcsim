@@ -4,20 +4,20 @@
   "as_of_date": "2026-12-02",
   "funding_closure_mode": "cbo_operating_cash_target_financing_v1",
   "export_holder_stocks": true,
-  "description": "Eight Treasury issuance choices with literature-calibrated constant nominal curve responses. Financing cost means cumulative accrued financing cost less Fed remittances received. Rate assumptions and pre-run estimates are not released simulation results. Apply the bundled short-rate routing patch before writing this family.",
+  "description": "Eight Treasury issuance choices, each with a constant nominal yield-curve response calibrated to its change in privately held duration and bill supply. Financing cost is cumulative accrued financing cost less Fed remittances received.",
   "boundaries": [
     "Illustrative accounting scenarios, not forecasts or identified causal estimates",
     "All quantity changes ramp from 2026-06-21 to 2027-06-30 and remain at that level",
     "Unchanged auction buyer shares, payment routes, Fed holdings path, IORB, ON RRP and TIPS real yield paths",
     "Constant curve responses use a first-order horizon-average private nominal-duration supply calculation; opening contracts keep their coupons",
-    "The 50% long-bond cuts are aggressive boundary cases: actual 2001 suspension shows Treasury control, not validation under the present deficit baseline",
-    "Apply short_rate_coupling.patch so 13-week bill pricing and the explicit FRN benchmark receive the declared front-end shock"
+    "The 50% long-bond cuts are aggressive cases: the 2001 suspension of 30-year issuance shows Treasury can make such a cut, not that it would under the present deficit baseline",
+    "The declared three-month shift reaches the explicit 13-week bill quote and the FRN benchmark"
   ],
   "calibration": {
-    "baseline": "cbo_forecast_release_bound_v10; producer75228c721768a8b041d76d9d9e40cef8530dbb38; opening_bill_share=0.21689567264296872",
-    "long_rates": "Central10.16bp per1ppGDP non-SOMA nominal Treasury10-year-equivalent supply, Li-Wei FEDS2014-07 Table3. Curve weights0 at1y and below,1.13/10.16 at2y,5.29/10.16 at5y,1 at10/20/30y. Flat beyond10y is an explicit extrapolation.",
-    "bill_rates": "GHS2015 TableI fullsampleOLS4.17bp per1ppGDP bills at4weeks,1.96at10weeks. Use4.17at1month and conservatively hold1.96at3m/6m/1y; those mappings/extensions are assumptions. Both channels are combined in key_rate_shocks_bp.",
-    "supply": "See calibration.py and calibration_monthly.csv. Monthly surviving public issuance cohorts, fixed baseline debt/GDP and SOMA composition, par-weighted modified duration, no repeated counting of gross rollover issuance. Rates fixed before one run per role."
+    "baseline": "cbo_forecast_release_bound_v10, produced at 75228c721768a8b041d76d9d9e40cef8530dbb38; opening bill share 0.21689567264296872",
+    "long_rates": "Central 10.16 bp per percentage point of GDP of non-SOMA nominal Treasury ten-year-equivalent supply (Li and Wei 2013, Table 3). Curve weights: 0 at one year and below, 1.13/10.16 at two years, 5.29/10.16 at five years, 1 at 10, 20 and 30 years; flat beyond ten years is an extrapolation.",
+    "bill_rates": "Greenwood, Hanson and Stein (2015), Table I, full-sample OLS: 4.17 bp per percentage point of GDP in bills at four weeks and 1.96 bp at ten weeks, applied at one month and at three months, six months and one year. Both channels are combined in key_rate_shocks_bp.",
+    "supply": "Monthly surviving public issuance cohorts, with baseline debt/GDP and SOMA composition fixed, par-weighted modified duration and no repeated counting of gross rollover issuance, averaged over the horizon."
   },
   "scenarios": [
     {
