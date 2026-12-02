@@ -185,7 +185,7 @@ def _validate_mode_specific_overrides(data: Mapping[str, Any]) -> None:
                         ("tips_share", "frn_share", "fixed_remainder_shares", "maturity_distributions"),
                         ("negative_issuance_action",),
                     ),
-                    "bill_share_target_v1": (("bill_share_target",), ()),
+                    "bill_share_target_v1": (("bill_share_target",), ("tenor_transfer",)),
                 },
             )
     _validate_open04_evaluated_nominal_contract(data, overrides)

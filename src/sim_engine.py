@@ -59,6 +59,7 @@ from issuance_calibration import (
     controlled_marketable_mask,
     debt_base,
     is_rule_profile,
+    issuance_terms_for_date,
     rule_target_path,
     dated_date,
     fiscal_year_close_dates,
@@ -2561,13 +2562,14 @@ def _bill_share_allocations(amount, *, issuance_profile, controlled_debt, contro
     )
     coupon_amount = amount - bills_amount
     allocations = []
-    for term in issuance_profile['bill_terms']:
+    bill_terms, coupon_terms = issuance_terms_for_date(issuance_profile, current_date)
+    for term in bill_terms:
         weeks = int(term['weeks'])
         allocations.append((
             bill_supply_key(weeks), 'Fixed', bill_maturity_years(weeks), bill_days(weeks),
             bills_amount * float(term['share']),
         ))
-    for term in issuance_profile['coupon_terms']:
+    for term in coupon_terms:
         security_type = str(term['security_type'])
         maturity_years = float(term['maturity_years'])
         allocations.append((
@@ -3171,14 +3173,15 @@ def _redirect_financing_before_close(allocations, issuance_profile, last_settlem
     stranded = sum(item[-1] for item in allocations if item[0] not in available)
     if stranded <= TGA_FLOOR_TOLERANCE:
         return eligible
+    bill_terms, _ = issuance_terms_for_date(issuance_profile, current_date)
     bills = [
-        (term, bill_supply_key(int(term['weeks']))) for term in issuance_profile['bill_terms']
+        (term, bill_supply_key(int(term['weeks']))) for term in bill_terms
         if bill_supply_key(int(term['weeks'])) in available
     ]
-    if not bills:
+    shares = sum(float(term['share']) for term, _ in bills)
+    if shares == 0.0:
         weeks = CASH_MANAGEMENT_BILL_WEEKS
         return [*eligible, (_CASH_MANAGEMENT_BILL_KEY, 'Fixed', bill_maturity_years(weeks), bill_days(weeks), stranded)]
-    shares = sum(float(term['share']) for term, _ in bills)
     for term, key in bills:
         proceeds = stranded * float(term['share']) / shares
         eligible.append((key, *_supply_terms(key, issuance_profile), proceeds))

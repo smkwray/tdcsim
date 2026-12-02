@@ -1846,6 +1846,7 @@ def _bill_share_rule_profile(inputs: Path, payload: Mapping[str, Any]) -> dict[s
             target_path = normalize_target_path(raw_path, label="bill_share_target_path")
         return engine_rule_profile(
             target_path=target_path,
+            tenor_transfer=payload.get("tenor_transfer"),
             bill_terms=calibration["bill_terms"],
             coupon_terms=calibration["coupon_terms"],
             settlement_calendar=calibration["settlement_calendar"],
@@ -1985,6 +1986,10 @@ def _issuance_assumptions(inputs: Path) -> Mapping[str, Any]:
     if expected_status is None:
         raise RunnerError(f"unsupported compiled issuance mix mode: {mode!r}")
     status = _assumption_status(payload.get("selection_status"), label="issuance selection_status")
+    if "tenor_transfer" in payload and (
+        mode != ISSUANCE_RULE_MODE or status != "scenario_override" or not isinstance(payload["tenor_transfer"], Mapping)
+    ):
+        raise RunnerError("tenor_transfer must be a scenario override of the calibrated issuance rule")
     if status not in expected_status:
         raise RunnerError(
             f"compiled issuance mix mode {mode!r} requires selection_status in {sorted(expected_status)}"

@@ -352,6 +352,41 @@ def test_only_the_named_holders_take_up_a_change_in_the_bill_stock(change) -> No
     assert absorbed["Banks"] / absorbed["Foreign"] == pytest.approx(0.2 / 0.3)
 
 
+def test_issuance_menu_writes_all_probes_against_the_package_opening_share(tmp_path):
+    from test_tdcsim_cbo_closeout_interface import _runner_baseline_and_scenarios
+    from write_scenario_family import baseline_bill_share
+
+    baseline, _ = _runner_baseline_and_scenarios(tmp_path)
+    opening = baseline_bill_share(baseline)
+    family = json.loads((PROJECT_ROOT / "scenarios" / "issuance_menu_v1.json").read_text())
+    written = family_scenarios(baseline, family, phase="quantity")
+    assert list(written) == ["00_baseline.json", "01_A.json", "02_B.json", "03_C0.json", "04_C1.json", "05_D.json"]
+    assert written["00_baseline.json"]["overrides"] == {}
+    for name, delta, kind, fraction in [
+        ("01_A", 0.02, None, None), ("02_B", 0, "nominal", 0.65), ("03_C0", -0.02, "nominal", 0),
+        ("04_C1", -0.02, "nominal", 0.65), ("05_D", 0, "bill", 0.5),
+    ]:
+        overrides = written[name + ".json"]["overrides"]
+        assert set(overrides) == {"issuance_mix"}
+        mix = overrides["issuance_mix"]
+        assert mix["mode"] == "bill_share_target_v1"
+        if delta:
+            assert mix["bill_share_target"] == [
+                {"date": "2026-06-21", "bill_share_target": opening},
+                {"date": "2027-06-30", "bill_share_target": opening + delta},
+            ]
+        else:
+            assert mix["bill_share_target"] == opening
+        if kind is None:
+            assert "tenor_transfer" not in mix
+        else:
+            assert mix["tenor_transfer"] == {
+                "kind": kind, "from_tenors": [20, 30] if kind == "nominal" else [13, 17, 26, 52],
+                "to_tenor": 2 if kind == "nominal" else 4,
+                "path": [{"date": "2026-06-21", "fraction": 0}, {"date": "2027-06-30", "fraction": fraction}],
+            }
+
+
 def test_cost_family_writes_closing_bill_targets_only_for_banks_foreign(tmp_path, monkeypatch) -> None:
     import holder_targets as ht
     import write_scenario_family as writer
