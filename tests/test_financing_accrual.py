@@ -126,7 +126,10 @@ def test_tips_coupon_awaiting_payment_keeps_its_due_date_index(tmp_path, monkeyp
         result, _ = run_simulation(params, '2026-06-30', '2026-08-18', freq='D', scenario_name='baseline')
         costs.append(result.FinancingCost_Period)
     earned = costs[0] - costs[1]
-    principal = lambda day: 1000 * 1.0005 ** (pd.Timestamp(day) - pd.Timestamp('2026-06-30')).days
+
+    def principal(day):
+        return 1000 * 1.0005 ** (pd.Timestamp(day) - pd.Timestamp('2026-06-30')).days
+
     assert earned['2026-08-16'] == pytest.approx(principal('2026-08-16') * .05 / 184)
     assert earned['2026-08-17'] == pytest.approx((2 * principal('2026-08-17') - principal('2026-08-16')) * .05 / 184)
 

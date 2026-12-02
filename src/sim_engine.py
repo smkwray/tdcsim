@@ -4003,7 +4003,10 @@ def _nonmarketable_earned(portfolio, since, day, frequency, inputs_on, method, f
         eligible = rows.loc[rows['MaturityDate'].isna() | rows['MaturityDate'].ge(following)]
         start = eligible['IssueDate'].fillna(previous).clip(lower=previous)
         length = (following - start).dt.days.where(lambda days: days.gt(0))
-        share = lambda date: ((date - start).dt.days.clip(lower=0) / length).clip(upper=1.0)
+
+        def share(date):
+            return ((date - start).dt.days.clip(lower=0) / length).clip(upper=1.0)
+
         while since < through:
             key, inputs = inputs_on(since + one_day)
             end = since + one_day
