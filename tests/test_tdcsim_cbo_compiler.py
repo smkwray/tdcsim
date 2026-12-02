@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from issuance_calibration import CALIBRATION_FILE
 from tdc_shared import MMF_DEPOSIT_PASS_THROUGH_STATUS
 
 from evaluated_nominal_curve import (
@@ -900,6 +901,44 @@ def test_bill_share_override_replaces_only_the_target(tmp_path: Path, target, ex
     assert profile["mode"] == "bill_share_target_v1"
     assert profile["bill_share_target_path"] == expected_path
     assert [term["weeks"] for term in profile["bill_terms"]] == [4, 13, 26]
+
+
+def test_tenor_transfer_compiles_separately_from_historical_calibration(tmp_path: Path) -> None:
+    baseline = _compiler_baseline(tmp_path)
+    scenario = _scenario_mapping(baseline)
+    compiler = CboScenarioCompiler()
+
+    def compile_inputs(name):
+        return compiler.compile(baseline, CboScenarioSpec.from_mapping(scenario), tmp_path / name).forecast_inputs_dir
+
+    original = compile_inputs("base")
+    transfer = {
+        "kind": "nominal", "from_tenors": [10, 30], "to_tenor": 2,
+        "path": [{"date": "2027-01-01", "fraction": 0.65}],
+    }
+    scenario["overrides"] = {"issuance_mix": {
+        "mode": "bill_share_target_v1", "bill_share_target": 0.18, "tenor_transfer": transfer,
+    }}
+    inputs = compile_inputs("shift")
+    profile = runner_module._issuance_profile(inputs)
+    assert profile["tenor_transfer"] == transfer
+    assert profile["bill_share_target_path"] == [{"date": None, "bill_share_target": 0.18}]
+    assert (inputs / CALIBRATION_FILE).read_bytes() == (original / CALIBRATION_FILE).read_bytes()
+    artifact = inputs / ISSUANCE_MIX_FILE
+    payload = json.loads(artifact.read_text())
+    write_json(artifact, {**payload, "selection_status": "configured_default"})
+    with pytest.raises(runner_module.RunnerError, match="must be a scenario override"):
+        runner_module._issuance_profile(inputs)
+    original_profile = runner_module._issuance_profile(original)
+    for field in ("mode", "bill_terms", "coupon_terms", "settlement_calendar"):
+        assert profile[field] == original_profile[field]
+    for index, (field, value, error) in enumerate([
+        ("from_tenors", [20, 30], "absent"), ("to_tenor", 10, "distinct"),
+        ("path", [{"date": "2027-02-01", "fraction": 0}, {"date": "2027-01-01", "fraction": 0.1}], "increasing"),
+    ]):
+        scenario["overrides"]["issuance_mix"]["tenor_transfer"] = {**transfer, field: value}
+        with pytest.raises(CompilerError, match=error):
+            compile_inputs(f"invalid-{index}")
 
 
 def test_hard_debt_path_closure_keeps_the_fixed_share_default(tmp_path: Path) -> None:

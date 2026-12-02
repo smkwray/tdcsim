@@ -714,12 +714,74 @@ def _share(value: Any, *, label: str) -> float:
     return number
 
 
+def _validate_tenor_transfer(transfer: Mapping[str, Any], available: Iterable[tuple[str, float]]) -> None:
+    """Require distinct calibrated tenors of one instrument and a dated fraction in [0, 1]."""
+    if not isinstance(transfer, Mapping) or set(transfer) != {"kind", "from_tenors", "to_tenor", "path"}:
+        raise IssuanceCalibrationError("tenor_transfer needs kind, from_tenors, to_tenor and path")
+    kind = transfer["kind"]
+    if kind not in ("bill", "nominal"):
+        raise IssuanceCalibrationError("tenor_transfer kind must be bill (weeks) or nominal (years)")
+    sources, target = transfer["from_tenors"], transfer["to_tenor"]
+    if not isinstance(sources, list) or not sources:
+        raise IssuanceCalibrationError("tenor_transfer needs at least one source tenor")
+    tenors = [*sources, target]
+    if any(type(t) is not int for t in tenors) or len(set(tenors)) != len(tenors):
+        raise IssuanceCalibrationError("tenor_transfer source and target tenors must be distinct integers")
+    security = "bill" if kind == "bill" else COUPON_KIND_SECURITY_TYPE[kind]
+    if not {(security, t) for t in tenors}.issubset(available):
+        raise IssuanceCalibrationError("tenor_transfer names a tenor absent from the calibrated auction calendar")
+    path = transfer["path"]
+    if not isinstance(path, list) or not path:
+        raise IssuanceCalibrationError("tenor_transfer needs a nonempty dated fraction path")
+    previous = None
+    for point in path:
+        if not isinstance(point, Mapping) or set(point) != {"date", "fraction"}:
+            raise IssuanceCalibrationError("tenor_transfer path points need date and fraction")
+        try:
+            when = date.fromisoformat(point["date"])
+        except (TypeError, ValueError) as exc:
+            raise IssuanceCalibrationError("tenor_transfer date must be an ISO date") from exc
+        if previous is not None and when <= previous:
+            raise IssuanceCalibrationError("tenor_transfer dates must be strictly increasing")
+        previous = when
+        if type(point["fraction"]) not in (float, int):
+            raise IssuanceCalibrationError("tenor_transfer fraction must be numeric")
+        _share(point["fraction"], label="tenor_transfer fraction")
+
+
+def issuance_terms_for_date(profile: Mapping[str, Any], when: Any) -> tuple[list, list]:
+    """Apply the day's transfer to historical weights for public issuance only."""
+    bills, coupons = profile["bill_terms"], profile["coupon_terms"]
+    transfer = profile.get("tenor_transfer")
+    if transfer is None:
+        return bills, coupons
+    path = [(pd.Timestamp(point["date"]), point["fraction"]) for point in transfer["path"]]
+    fraction = target_for_date(path, when)
+    if fraction == 0.0:
+        return bills, coupons
+    bill_transfer = transfer["kind"] == "bill"
+    terms = bills if bill_transfer else coupons
+    tenor_field = "weeks" if bill_transfer else "maturity_years"
+    sources, target = transfer["from_tenors"], transfer["to_tenor"]
+    shifted = [dict(term) for term in terms]
+    by_tenor = {
+        term[tenor_field]: term for term in shifted
+        if bill_transfer or term["security_type"] == COUPON_KIND_SECURITY_TYPE["nominal"]
+    }
+    moved = fraction * sum(by_tenor[t]["share"] for t in sources)
+    for tenor in sources:
+        by_tenor[tenor]["share"] *= 1.0 - fraction
+    by_tenor[target]["share"] += moved
+    return (shifted, coupons) if bill_transfer else (bills, shifted)
+
+
 def engine_rule_profile(
     *,
     target_path: Iterable[Mapping[str, Any]],
     bill_terms: Iterable[Mapping[str, Any]],
     coupon_terms: Iterable[Mapping[str, Any]],
     settlement_calendar: Mapping[str, Any],
+    tenor_transfer: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the engine issuance profile for the bill-share rule.
 
@@ -761,6 +823,8 @@ def engine_rule_profile(
         "bonds": {"category_cutoff_years": 999.0},
         "NonMarketable": {"target_percentage": 0.0},
     }
+    if tenor_transfer is not None:
+        profile["tenor_transfer"] = tenor_transfer
     errors = validate_rule_profile(profile)
     if errors:
         raise IssuanceCalibrationError("; ".join(errors))
@@ -806,9 +870,11 @@ def validate_rule_profile(profile: Mapping[str, Any], label: str = "treasury_iss
             errors.append(f"{label}.coupon_terms[{index}] is not a registered coupon security")
     if not errors:
         try:
-            settlement_rules(profile)
+            rules = settlement_rules(profile)
+            if "tenor_transfer" in profile:
+                _validate_tenor_transfer(profile["tenor_transfer"], rules)
         except IssuanceCalibrationError as exc:
-            errors.append(f"{label}.settlement_calendar: {exc}")
+            errors.append(f"{label}: {exc}")
     return errors
 
 

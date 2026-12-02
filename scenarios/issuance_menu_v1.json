@@ -1,0 +1,144 @@
+{
+  "schema_version": "tdcsim_scenario_family_spec_v1",
+  "family_id": "issuance_menu_v1",
+  "as_of_date": "2026-12-01",
+  "funding_closure_mode": "cbo_operating_cash_target_financing_v1",
+  "export_holder_stocks": true,
+  "description": "Illustrative issuance strategies under common economic conditions, auction buyer shares, payment routes, Fed holdings path and operating cash target.",
+  "scenarios": [
+    {
+      "role": "baseline",
+      "scenario_id": "tdcsim_issuance_menu_v1_baseline",
+      "label": "Calibrated issuance"
+    },
+    {
+      "role": "A",
+      "scenario_id": "tdcsim_issuance_menu_v1_a",
+      "label": "Raise the bill-stock target by two percentage points",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0.0
+        },
+        {
+          "date": "2027-06-30",
+          "change": 0.02
+        }
+      ]
+    },
+    {
+      "role": "B",
+      "scenario_id": "tdcsim_issuance_menu_v1_b",
+      "label": "Move 65% of long fixed coupon issuance to two-year notes",
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.65
+          }
+        ]
+      }
+    },
+    {
+      "role": "C0",
+      "scenario_id": "tdcsim_issuance_menu_v1_c0",
+      "label": "Lower the bill-stock target by two percentage points with no coupon shift",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0.0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.02
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "role": "C1",
+      "scenario_id": "tdcsim_issuance_menu_v1_c1",
+      "label": "Lower the bill-stock target by two percentage points and shorten fixed coupons",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0.0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.02
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.65
+          }
+        ]
+      }
+    },
+    {
+      "role": "D",
+      "scenario_id": "tdcsim_issuance_menu_v1_d",
+      "label": "Move half of 13-, 17-, 26- and 52-week bill issuance to four-week bills",
+      "tenor_transfer": {
+        "kind": "bill",
+        "from_tenors": [
+          13,
+          17,
+          26,
+          52
+        ],
+        "to_tenor": 4,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.5
+          }
+        ]
+      }
+    }
+  ]
+}

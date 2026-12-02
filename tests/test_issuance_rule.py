@@ -32,6 +32,7 @@ from issuance_calibration import (
     target_for_date,
 )
 from sim_engine import (
+    _bill_share_allocations,
     _build_bill_share_supply_schedule,
     _issuance_pricing_context,
     run_simulation,
@@ -372,6 +373,46 @@ def test_schedule_splits_bills_by_term_and_coupons_by_shares() -> None:
     assert get_security_category_for_prefs("FRN", 2.0, profile) == "frn"
 
 
+@pytest.mark.parametrize("kind, sources, target, final", [
+    ("nominal", [20, 30], 2, 0.65), ("bill", [13, 17, 26, 52], 4, 0.5),
+])
+def test_tenor_transfer_changes_only_the_named_public_issuance_weights(kind, sources, target, final):
+    profile = _full_registry_profile()
+    # Give the two long fixed coupons different weights to expose an equal split.
+    coupons = {term["maturity_years"]: term for term in profile["coupon_terms"] if term["security_type"] == "Fixed"}
+    coupons[20]["share"] -= 0.02
+    coupons[30]["share"] += 0.02
+
+    def allocations(day):
+        rows, bill_target = _bill_share_allocations(
+            100.0, issuance_profile=profile, controlled_debt=1000.0, controlled_bills=150.0, current_date=day,
+        )
+        assert bill_target == 0.2
+        return {row[0]: row[-1] for row in rows}
+
+    base = allocations("2026-06-21")
+    profile["tenor_transfer"] = {
+        "kind": kind, "from_tenors": sources, "to_tenor": target,
+        "path": [{"date": "2026-06-21", "fraction": 0}, {"date": "2027-06-30", "fraction": final}],
+    }
+    instrument = "bill" if kind == "bill" else "Fixed"
+    for day, fraction in [
+        ("2028-03-01", final), ("2026-06-20", 0), ("2026-12-25", final / 2), ("2027-06-30", final),
+    ]:
+        expected = base.copy()
+        for tenor in sources:
+            amount = base[instrument, tenor] * fraction
+            expected[instrument, tenor] -= amount
+            expected[instrument, target] += amount
+        actual = allocations(day)
+        assert actual == pytest.approx(expected)
+        for key in base:
+            if key[0] != instrument or key[1] not in [*sources, target]:
+                assert actual[key] == base[key]
+        assert sum(v for k, v in actual.items() if k[0] == "bill") == pytest.approx(70.0)
+        assert sum(actual.values()) == pytest.approx(100.0)
+
+
 def test_proceeds_amount_overshoots_target_by_at_most_the_bill_discount() -> None:
     """Cash financing sizes proceeds, and the rule treats them as face. Bills issue at a
     discount, so bill face exceeds the rule's amount; the realized share stays within the
@@ -593,7 +634,8 @@ def _supply_key(row) -> tuple[str, float]:
     return (str(row["SecurityType"]), years)
 
 
-def test_securities_settle_only_on_their_calendar_days(tmp_path: Path) -> None:
+@pytest.mark.parametrize("coupon_shift", [False, True])
+def test_securities_settle_only_on_their_calendar_days(tmp_path: Path, coupon_shift: bool) -> None:
     """Treasury settles each security on its own calendar; issuing every security every day
     multiplies portfolio rows and engine time without adding realism."""
 
@@ -601,6 +643,11 @@ def test_securities_settle_only_on_their_calendar_days(tmp_path: Path) -> None:
     from sim_engine import _fiscal_year_close_dates, _settlement_schedule
 
     params = _engine_params(tmp_path, profile=_rule_profile(0.3), mode="cbo_operating_cash_target_financing_v1")
+    if coupon_shift:
+        params["treasury_issuance_profile"]["tenor_transfer"] = {
+            "kind": "nominal", "from_tenors": [10, 30], "to_tenor": 2,
+            "path": [{"date": ENGINE_START, "fraction": 0.65}],
+        }
     results, portfolio = run_simulation(params, ENGINE_START, ENGINE_END, freq="D", scenario_name="baseline")
     profile = params["treasury_issuance_profile"]
     schedule = _settlement_schedule(profile, ENGINE_START, ENGINE_END)
@@ -726,7 +773,8 @@ def test_pending_bills_settle_early_rather_than_overdraw_the_tga() -> None:
     assert pending == {}
 
 
-def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms() -> None:
+@pytest.mark.parametrize("shift, four_week", [(0.0, 56.25), (0.5, 75.0)])
+def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms(shift, four_week) -> None:
     from sim_engine import _decide_and_settle_pending
 
     # With no bills needed by the stock controller, the entire fiscal need would
@@ -734,14 +782,19 @@ def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms
     day = pd.Timestamp("2026-09-29")
     pending = {}
     bills = [("bill", 4.0), ("bill", 13.0)]
+    profile = _rule_profile(0.20)
+    profile["tenor_transfer"] = {
+        "kind": "bill", "from_tenors": [13, 26], "to_tenor": 4,
+        "path": [{"date": "2026-09-29", "fraction": shift}],
+    }
     settled, early = _decide_and_settle_pending(
-        pending, need=90.0, issuance_profile=_rule_profile(0.20),
+        pending, need=90.0, issuance_profile=profile,
         pre_issuance_position=(1000.0, 900.0), due_keys=bills,
         projected_tga_without_settlement=500.0, current_date=day,
         last_settlements=dict.fromkeys(bills, day),
     )
     assert early == 0.0 and pending == {}
-    assert {key: amount for key, _, _, _, amount in settled} == pytest.approx({bills[0]: 56.25, bills[1]: 33.75})
+    assert {key: amount for key, _, _, _, amount in settled} == pytest.approx({bills[0]: four_week, bills[1]: 90 - four_week})
 
 
 def test_tga_returns_to_target_when_everything_pending_settles(tmp_path: Path) -> None:

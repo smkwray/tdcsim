@@ -4,8 +4,8 @@
 Each scenario may scale one holder's auction-absorption share by a multiplier
 (one number, or one per marketable security type) and reassign the released
 share to named absorbers in fixed proportions. A scenario may move the
-bill-share target by dated changes from the package's opening bill share, and
-may name the holders whose bill holdings absorb that change (the others keep
+bill-share target by dated changes from the package's opening bill share, transfer
+a dated fraction of issuance among calibrated tenors of one instrument, and name the holders whose bill holdings absorb that change (the others keep
 their baseline bill holdings in dollars). A scenario may give one buyer a dollar
 amount of added bill holdings, built evenly over a window and held after it, or
 add a dollar ramp to the Federal Reserve's holdings path. A scenario may instead hold a
@@ -61,7 +61,7 @@ DEBT_STOCK_FILE = "tdcsim_debt_stock_path.csv"
 ITEM_KEYS = frozenset({
     "role", "scenario_id", "label", "notes", "holder_shift", "bill_share_change", "bill_holder_shift",
     "bill_buyer_shift", "fed_holdings_change", "key_rate_shocks_bp", "rate_path", "mmf_deposit_pass_through",
-    "holder_position_target", "mmf_added_position_settlement",
+    "holder_position_target", "mmf_added_position_settlement", "tenor_transfer",
 })
 SUBKEYS = {
     "bill_holder_shift": frozenset({"absorbers", "stock_control"}),
@@ -625,11 +625,15 @@ def family_scenarios(
         shift = item.get("holder_shift")
         if item.get("bill_holder_shift") and not item.get("bill_share_change"):
             raise ValueError(f"{item['role']}: a bill holder shift needs a bill_share_change")
-        if item.get("bill_share_change"):
+        if "bill_share_change" in item or "tenor_transfer" in item:
             if base_bill_share is None:
                 base_bill_share = baseline_bill_share(baseline)
-            target_path = bill_share_target_path(base_bill_share, list(item["bill_share_change"]))
+            target_path = base_bill_share
+            if "bill_share_change" in item:
+                target_path = bill_share_target_path(base_bill_share, item["bill_share_change"])
             overrides["issuance_mix"] = {"mode": ISSUANCE_RULE_MODE, "bill_share_target": target_path}
+            if "tenor_transfer" in item:
+                overrides["issuance_mix"]["tenor_transfer"] = item["tenor_transfer"]
             if item.get("bill_holder_shift"):
                 if shift:
                     raise ValueError(f"{item['role']}: declare a holder shift or a bill holder shift, not both")

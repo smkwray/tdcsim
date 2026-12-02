@@ -37,9 +37,10 @@ class IssuanceMix:
 def compile_bill_share_target_override(override: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Validate a bill-share target override: a constant or a dated linear path."""
 
-    if override.get("mode") != ISSUANCE_RULE_MODE or set(override) != {"mode", "bill_share_target"}:
+    required = {"mode", "bill_share_target"}
+    if override.get("mode") != ISSUANCE_RULE_MODE or set(override) - {"tenor_transfer"} != required:
         raise PortfolioTransformError(
-            f"issuance_mix mode {ISSUANCE_RULE_MODE} takes exactly mode and bill_share_target"
+            f"issuance_mix mode {ISSUANCE_RULE_MODE} requires bill_share_target and accepts an optional tenor_transfer"
         )
     try:
         return normalize_target_path(override["bill_share_target"], label="issuance_mix.bill_share_target")

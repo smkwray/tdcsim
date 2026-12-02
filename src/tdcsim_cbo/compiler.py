@@ -29,6 +29,7 @@ from issuance_calibration import (
     CALIBRATION_FILE,
     ISSUANCE_RULE_MODE,
     IssuanceCalibrationError,
+    engine_rule_profile,
     load_calibration,
 )
 from tdc_shared import MMF_DEPOSIT_PASS_THROUGH_DEFAULT, MMF_DEPOSIT_PASS_THROUGH_STATUS
@@ -880,6 +881,7 @@ def _apply_overrides(
             _write_bill_share_mix(
                 forecast_inputs_dir,
                 target_path=compile_bill_share_target_override(issuance_override),
+                tenor_transfer=issuance_override.get("tenor_transfer"),
                 selection_status="scenario_override",
             )
         else:
@@ -1539,6 +1541,7 @@ def _write_bill_share_mix(
     *,
     target_path: list[dict[str, Any]] | None,
     selection_status: str,
+    tenor_transfer: Mapping[str, Any] | None = None,
 ) -> None:
     """Write the bill-share rule; ``target_path=None`` takes the calibrated opening share."""
 
@@ -1551,6 +1554,15 @@ def _write_bill_share_mix(
         ) from exc
     if target_path is None:
         target_path = [{"date": None, "bill_share_target": float(calibration["bill_share_target"])}]
+    if tenor_transfer is not None:
+        try:
+            engine_rule_profile(
+                target_path=target_path, bill_terms=calibration["bill_terms"],
+                coupon_terms=calibration["coupon_terms"], settlement_calendar=calibration["settlement_calendar"],
+                tenor_transfer=tenor_transfer,
+            )
+        except IssuanceCalibrationError as exc:
+            raise CompilerError(str(exc)) from exc
     write_json(
         forecast_inputs_dir / ISSUANCE_MIX_FILE,
         {
@@ -1558,6 +1570,7 @@ def _write_bill_share_mix(
             "mode": ISSUANCE_RULE_MODE,
             "selection_status": selection_status,
             "bill_share_target_path": target_path,
+            **({"tenor_transfer": tenor_transfer} if tenor_transfer is not None else {}),
             "calibration_file": CALIBRATION_FILE,
             "calibration_sha256": sha256_file(calibration_path),
             "negative_issuance_action": "error",
