@@ -935,6 +935,7 @@ def test_tenor_transfer_compiles_separately_from_historical_calibration(tmp_path
     for index, (field, value, error) in enumerate([
         ("from_tenors", [20, 30], "absent"), ("to_tenor", 10, "distinct"),
         ("path", [{"date": "2027-02-01", "fraction": 0}, {"date": "2027-01-01", "fraction": 0.1}], "increasing"),
+        ("path", [{"date": "2027-01-01", "fraction": 1.0}], "below 1"),
     ]):
         scenario["overrides"]["issuance_mix"]["tenor_transfer"] = {**transfer, field: value}
         with pytest.raises(CompilerError, match=error):

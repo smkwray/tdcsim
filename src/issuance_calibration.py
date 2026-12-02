@@ -747,32 +747,48 @@ def _validate_tenor_transfer(transfer: Mapping[str, Any], available: Iterable[tu
         if type(point["fraction"]) not in (float, int):
             raise IssuanceCalibrationError("tenor_transfer fraction must be numeric")
         _share(point["fraction"], label="tenor_transfer fraction")
+        if point["fraction"] >= 1.0:
+            # A full transfer cancels the donors' auctions; a later reopening on the
+            # calendar would then reopen the issue the cancelled auction replaced.
+            raise IssuanceCalibrationError(
+                "tenor_transfer fraction must be below 1: a full transfer cancels donor auctions"
+            )
 
 
-def issuance_terms_for_date(profile: Mapping[str, Any], when: Any) -> tuple[list, list]:
-    """Apply the day's transfer to historical weights for public issuance only."""
-    bills, coupons = profile["bill_terms"], profile["coupon_terms"]
+def transfer_tenor_allocations(allocations: list, profile: Mapping[str, Any], when: Any) -> list:
+    """Move the day's fraction of each named donor tenor's allocation to the target tenor.
+
+    Applies to one split of public issuance after the fiscal-close redirect, so only the
+    named tenors change. When the target has no allocation in the split (its last auction
+    before the fiscal close has passed), nothing moves and the donors keep their amounts:
+    moving the weight anywhere else would change a tenor the transfer does not name.
+    ``allocations`` holds ``(supply_key, ..., amount)`` tuples; a key may repeat.
+    """
     transfer = profile.get("tenor_transfer")
     if transfer is None:
-        return bills, coupons
+        return allocations
     path = [(pd.Timestamp(point["date"]), point["fraction"]) for point in transfer["path"]]
     fraction = target_for_date(path, when)
-    if fraction == 0.0:
-        return bills, coupons
-    bill_transfer = transfer["kind"] == "bill"
-    terms = bills if bill_transfer else coupons
-    tenor_field = "weeks" if bill_transfer else "maturity_years"
-    sources, target = transfer["from_tenors"], transfer["to_tenor"]
-    shifted = [dict(term) for term in terms]
-    by_tenor = {
-        term[tenor_field]: term for term in shifted
-        if bill_transfer or term["security_type"] == COUPON_KIND_SECURITY_TYPE["nominal"]
-    }
-    moved = fraction * sum(by_tenor[t]["share"] for t in sources)
-    for tenor in sources:
-        by_tenor[tenor]["share"] *= 1.0 - fraction
-    by_tenor[target]["share"] += moved
-    return (shifted, coupons) if bill_transfer else (bills, shifted)
+    if transfer["kind"] == "bill":
+        sources = {bill_supply_key(t) for t in transfer["from_tenors"]}
+        target = bill_supply_key(transfer["to_tenor"])
+    else:
+        security = COUPON_KIND_SECURITY_TYPE[transfer["kind"]]
+        sources = {coupon_supply_key(security, t) for t in transfer["from_tenors"]}
+        target = coupon_supply_key(security, transfer["to_tenor"])
+    keys = [item[0] for item in allocations]
+    if fraction == 0.0 or target not in keys:
+        return allocations
+    shifted = []
+    moved = 0.0
+    for item in allocations:
+        if item[0] in sources:
+            moved += item[-1] * fraction
+            item = (*item[:-1], item[-1] * (1.0 - fraction))
+        shifted.append(item)
+    index = keys.index(target)
+    shifted[index] = (*shifted[index][:-1], shifted[index][-1] + moved)
+    return shifted
 
 
 def engine_rule_profile(

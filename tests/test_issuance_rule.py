@@ -773,8 +773,7 @@ def test_pending_bills_settle_early_rather_than_overdraw_the_tga() -> None:
     assert pending == {}
 
 
-@pytest.mark.parametrize("shift, four_week", [(0.0, 56.25), (0.5, 75.0)])
-def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms(shift, four_week) -> None:
+def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms() -> None:
     from sim_engine import _decide_and_settle_pending
 
     # With no bills needed by the stock controller, the entire fiscal need would
@@ -782,19 +781,113 @@ def test_financing_missing_its_last_auction_redirects_in_time_to_last_bill_terms
     day = pd.Timestamp("2026-09-29")
     pending = {}
     bills = [("bill", 4.0), ("bill", 13.0)]
-    profile = _rule_profile(0.20)
-    profile["tenor_transfer"] = {
-        "kind": "bill", "from_tenors": [13, 26], "to_tenor": 4,
-        "path": [{"date": "2026-09-29", "fraction": shift}],
-    }
     settled, early = _decide_and_settle_pending(
-        pending, need=90.0, issuance_profile=profile,
+        pending, need=90.0, issuance_profile=_rule_profile(0.20),
         pre_issuance_position=(1000.0, 900.0), due_keys=bills,
         projected_tga_without_settlement=500.0, current_date=day,
         last_settlements=dict.fromkeys(bills, day),
     )
     assert early == 0.0 and pending == {}
-    assert {key: amount for key, _, _, _, amount in settled} == pytest.approx({bills[0]: four_week, bills[1]: 90 - four_week})
+    assert {key: amount for key, _, _, _, amount in settled} == pytest.approx({bills[0]: 56.25, bills[1]: 33.75})
+
+
+@pytest.mark.parametrize("passed", [(4,), (52,), ()])
+def test_fiscal_close_transfer_never_changes_unnamed_tenors(passed) -> None:
+    """Near the fiscal close the coupons' need goes to the bills still auctioning. A
+    transfer from 13/17/26/52-week bills to the 4-week must leave the 6- and 8-week
+    amounts alone. When the 4-week's last auction has passed, nothing moves: donors keep
+    their calibrated amounts rather than spilling the transfer onto unnamed bills."""
+
+    from issuance_calibration import BILL_TERM_WEEKS
+    from sim_engine import _decide_and_settle_pending
+
+    day = pd.Timestamp("2027-09-29")
+    bills = [("bill", float(weeks)) for weeks in BILL_TERM_WEEKS]
+    open_bills = [key for key in bills if key[1] not in passed]
+    last = {key: day - pd.Timedelta(days=1) if key[1] in passed else day for key in bills}
+
+    def settle(profile):
+        pending = {}
+        settled, early = _decide_and_settle_pending(
+            pending, need=90.0, issuance_profile=profile,
+            pre_issuance_position=(1000.0, 900.0), due_keys=open_bills,
+            projected_tga_without_settlement=500.0, current_date=day, last_settlements=last,
+        )
+        assert early == 0.0 and pending == {}
+        return {key: amount for key, _, _, _, amount in settled}
+
+    profile = _full_registry_profile()
+    base = settle(profile)
+    assert set(base) == set(open_bills)
+    profile["tenor_transfer"] = {
+        "kind": "bill", "from_tenors": [13, 17, 26, 52], "to_tenor": 4,
+        "path": [{"date": "2026-06-21", "fraction": 0}, {"date": "2027-06-30", "fraction": 0.5}],
+    }
+    shifted = settle(profile)
+    assert shifted[("bill", 6.0)] == base[("bill", 6.0)]
+    assert shifted[("bill", 8.0)] == base[("bill", 8.0)]
+    assert sum(shifted.values()) == pytest.approx(90.0)
+    if 4 in passed:
+        assert shifted == base
+        return
+    donors = [key for key in open_bills if key[1] in (13, 17, 26, 52)]
+    expected = {**base, **{key: base[key] * 0.5 for key in donors}}
+    expected[("bill", 4.0)] += 0.5 * sum(base[key] for key in donors)
+    assert shifted == pytest.approx(expected)
+
+
+def _reopening_calendar_params(tmp_path: Path, fraction: float) -> dict:
+    """The fixture securities on the registry calendar: 10- and 30-year bonds are new in
+    August and reopened in July and September, so the book opens with their May issues."""
+
+    calendar = {
+        **FIXTURE_SETTLEMENT_CALENDAR,
+        "coupons": [
+            entry for entry in SETTLEMENT_CALENDAR["coupons"]
+            if entry["kind"] == "nominal" and entry["tenor_years"] in {2, 10, 30}
+        ],
+    }
+    profile = engine_rule_profile(
+        target_path=[{"date": None, "bill_share_target": 0.3}],
+        bill_terms=FIXTURE_BILL_TERMS, coupon_terms=FIXTURE_COUPON_TERMS, settlement_calendar=calendar,
+        tenor_transfer={
+            "kind": "nominal", "from_tenors": [10, 30], "to_tenor": 2,
+            "path": [{"date": ENGINE_START, "fraction": fraction}],
+        },
+    )
+    # A deficit large enough that the bond auctions draw need in every month.
+    params = _engine_params(
+        tmp_path, profile=profile, mode="cbo_operating_cash_target_financing_v1", primary_flow=300.0,
+    )
+    opening = params["initial_bonds_df"]
+    may_issues = _portfolio([
+        _portfolio_row(5, security_type="Fixed", years=10.0, maturity="2036-05-15", face=50.0),
+        _portfolio_row(6, security_type="Fixed", years=30.0, maturity="2056-05-15", face=50.0),
+    ])
+    may_issues["IssueDate"] = pd.Timestamp("2026-05-15")
+    params["initial_bonds_df"] = pd.concat([opening, may_issues], ignore_index=True)
+    return params
+
+
+def test_transfer_keeps_donor_auctions_so_reopenings_follow_the_latest_issue(tmp_path: Path) -> None:
+    """A reopening sells more of the tenor's latest new issue. A transfer that cancelled
+    the August bond auctions would leave September reopening the May issues, so a full
+    transfer is rejected; any smaller one still holds each auction, and September
+    reopens August."""
+
+    with pytest.raises(IssuanceCalibrationError, match="below 1"):
+        _reopening_calendar_params(tmp_path / "full", 1.0)
+    params = _reopening_calendar_params(tmp_path / "partial", 0.99)
+    _, portfolio = run_simulation(params, ENGINE_START, ENGINE_END, freq="D", scenario_name="baseline")
+    issued = _new_issues(portfolio)
+    for years, may, august in [(10.0, "2036-05-15", "2036-08-15"), (30.0, "2056-05-15", "2056-08-15")]:
+        rows = issued.loc[issued["SecurityType"].eq("Fixed") & issued["OriginalMaturityYears"].sub(years).abs().lt(0.5)]
+        maturity_by_month = rows.groupby(rows["IssueDate"].dt.month)["MaturityDate"].apply(
+            lambda dates: set(pd.to_datetime(dates).dt.normalize())
+        )
+        assert maturity_by_month[7] == {pd.Timestamp(may)}
+        assert maturity_by_month[8] == {pd.Timestamp(august)}
+        assert maturity_by_month[9] == {pd.Timestamp(august)}
 
 
 def test_tga_returns_to_target_when_everything_pending_settles(tmp_path: Path) -> None:
