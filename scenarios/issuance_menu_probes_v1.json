@@ -1,0 +1,111 @@
+{
+  "schema_version": "tdcsim_scenario_family_spec_v1",
+  "family_id": "issuance_menu_probes_v1",
+  "as_of_date": "2026-12-01",
+  "funding_closure_mode": "cbo_operating_cash_target_financing_v1",
+  "export_holder_stocks": true,
+  "description": "Second sizes of the issuance strategies for a linearity check, under the same conditions as issuance_menu_v1.",
+  "scenarios": [
+    {
+      "role": "baseline",
+      "scenario_id": "tdcsim_issuance_menu_probes_v1_baseline",
+      "label": "Calibrated issuance"
+    },
+    {
+      "role": "A_p1",
+      "scenario_id": "tdcsim_issuance_menu_probe_a_p1",
+      "label": "Raise the bill-stock target by one percentage point",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0.0
+        },
+        {
+          "date": "2027-06-30",
+          "change": 0.01
+        }
+      ]
+    },
+    {
+      "role": "B_l033",
+      "scenario_id": "tdcsim_issuance_menu_probe_b_l033",
+      "label": "Move 33% of long fixed coupon issuance to two-year notes",
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.33
+          }
+        ]
+      }
+    },
+    {
+      "role": "C_m2_l033",
+      "scenario_id": "tdcsim_issuance_menu_probe_c_m2_l033",
+      "label": "Lower the bill-stock target by two percentage points and move 33% of long fixed coupon issuance to two-year notes",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0.0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.02
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.33
+          }
+        ]
+      }
+    },
+    {
+      "role": "D_f025",
+      "scenario_id": "tdcsim_issuance_menu_probe_d_f025",
+      "label": "Move a quarter of 13-, 17-, 26- and 52-week bill issuance to four-week bills",
+      "tenor_transfer": {
+        "kind": "bill",
+        "from_tenors": [
+          13,
+          17,
+          26,
+          52
+        ],
+        "to_tenor": 4,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0.0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.25
+          }
+        ]
+      }
+    }
+  ]
+}
