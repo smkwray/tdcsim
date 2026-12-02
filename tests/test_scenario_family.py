@@ -386,6 +386,54 @@ def test_issuance_menu_writes_each_strategy_against_the_package_opening_share(tm
             }
 
 
+def test_issuance_menu_v2_writes_eight_issuance_and_rate_strategies(tmp_path):
+    from test_tdcsim_cbo_closeout_interface import _runner_baseline_and_scenarios
+    from write_scenario_family import baseline_bill_share
+
+    baseline, _ = _runner_baseline_and_scenarios(tmp_path)
+    opening = baseline_bill_share(baseline)
+    family = json.loads((PROJECT_ROOT / "scenarios" / "issuance_menu_v2.json").read_text())
+    written = family_scenarios(baseline, family, phase="quantity")
+    strategies = [
+        ("bills_five", 0.05, [], 0, 20.6, 9.7, -18.0),
+        ("bills_and_twenty", 0.03, [20], 0.50, 12.4, 5.8, -19.6),
+        ("bills_and_thirty", 0.02, [30], 0.45, 8.3, 3.9, -23.9),
+        ("long_bonds_to_notes", 0, [20, 30], 0.40, 0, 0, -21.9),
+        ("thirty_to_notes", 0, [30], 0.65, 0, 0, -24.1),
+        ("seven_and_twenty", -0.01, [7, 20], 0.45, -4.1, -1.9, -13.8),
+        ("fewer_bills", -0.02, [20, 30], 0.50, -8.3, -3.9, -20.2),
+        ("return_to_range", -0.04, [7, 10, 20, 30], 0.35, -16.5, -7.8, -22.1),
+    ]
+    assert list(written) == ["00_baseline.json"] + [
+        f"{i:02d}_{strategy[0]}.json" for i, strategy in enumerate(strategies, 1)
+    ]
+    assert written["00_baseline.json"]["overrides"] == {}
+    for i, (role, delta, donors, fraction, month, quarter, long) in enumerate(strategies, 1):
+        overrides = written[f"{i:02d}_{role}.json"]["overrides"]
+        assert set(overrides) == {"issuance_mix", "nominal_yield_curve"}
+        mix = overrides["issuance_mix"]
+        assert mix["mode"] == "bill_share_target_v1"
+        if delta:
+            assert mix["bill_share_target"] == [
+                {"date": "2026-06-21", "bill_share_target": opening},
+                {"date": "2027-06-30", "bill_share_target": opening + delta},
+            ]
+        else:
+            assert mix["bill_share_target"] == opening
+        if donors:
+            assert mix["tenor_transfer"] == {
+                "kind": "nominal", "from_tenors": donors, "to_tenor": 2,
+                "path": [{"date": "2026-06-21", "fraction": 0}, {"date": "2027-06-30", "fraction": fraction}],
+            }
+        else:
+            assert "tenor_transfer" not in mix
+        curve = overrides["nominal_yield_curve"]
+        assert (curve["mode"], curve["interpolation"]) == ("key_rate_bp", "log_tenor_linear")
+        assert [(point["tenor_years"], point["shock_bp"]) for point in curve["shocks"]] == [
+            (1 / 12, month), (0.25, quarter), (1, 0), (2, 0), (10, long), (30, long),
+        ]
+
+
 def test_cost_family_writes_closing_bill_targets_only_for_banks_foreign(tmp_path, monkeypatch) -> None:
     import holder_targets as ht
     import write_scenario_family as writer

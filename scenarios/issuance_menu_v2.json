@@ -1,0 +1,456 @@
+{
+  "schema_version": "tdcsim_scenario_family_spec_v1",
+  "family_id": "issuance_menu_v2",
+  "as_of_date": "2026-12-02",
+  "funding_closure_mode": "cbo_operating_cash_target_financing_v1",
+  "export_holder_stocks": true,
+  "description": "Treasury changes its bill-stock target and the size of fixed-rate auctions. Central nominal yield shifts approximate market responses to the change in outstanding duration and the convenience yield of bills. All roles use the calibrated auction buyers and the baseline Fed holdings path.",
+  "calibration": {
+    "quantities": "The opening bill target is 21.689567 percent on 31.024802 trillion dollars of marketable debt. Stock targets and fractions of the calibrated nominal issuance allocation reach their new levels on 2027-06-30. Apply the fraction to each named donor. Exclude TIPS and FRNs from the transfers.",
+    "duration": "Estimate FY2036 private ten-year equivalents from the baseline, A and B final portfolios of issuance_menu_v1 (75228c7). Divide the sum over non-Fed market holders of face times approximate modified duration by ten-year par modified duration. Use adjusted principal for TIPS, weekly reset duration for FRNs and remaining maturity divided by one plus yield times maturity for bills. Par modified duration at T years and annual yield y is (1-(1+y/2)^(-2*T))/y. Apply terminal baseline nominal par yields by remaining maturity. Approximate each daily change using the fraction of its terminal change in controlled stock times weighted-average remaining maturity. Divide by that quarter’s current-dollar GDP in the CBO economic workbook, sheet 1. Quarterly, row 9, then take the daily mean.",
+    "scaling": "Per bill share point, mean private duration supply changes by -226.998 billion ten-year equivalents (-0.561943 percent of GDP). A full nominal 20/30-to-2 transfer implies -3584.905 billion (-8.545717 percent of GDP), scaled from a 0.3163 transfer. For other donors, weight the fraction by the sum of their calibrated coupon shares times their par-duration difference from two years, relative to the 20/30 sum. Use mean issue durations on the quarterly baseline curves, 2026Q2 to 2036Q3. Add the bill and coupon changes. Interaction and uptake are uncertain.",
+    "long_rates": "Apply +6.4 bp per percentage point of private ten-year equivalents/GDP at ten years and beyond. Compare +5 to +10. Central source: Gagnon, Raskin, Remache and Sack (2011), Table 2. English and Sack (2024) and Li and Wei (2013) motivate the sensitivity endpoints. Applying estimates from asset purchases to Treasury debt management is a scenario assumption.",
+    "bill_rates": "Per bill target point the daily mean change in outstanding bills is +0.989714 percent of GDP. Apply +4.17 bp at one month and +1.96 bp at three months per point of bills/GDP, from the four- and ten-week full-sample levels regressions in Greenwood, Hanson and Stein (2015), Table I. The maturity mapping is approximate. Sensitivity: from zero to the four- and ten-week univariate seasonal IV estimates of +10.49 and +6.32. Taper to zero at one year. The 13-week discount quote remains on its separate CBO path.",
+    "timing": "Constant shocks at every nominal curve date, rounded to 0.1 bp, with zero at one and two years, log-tenor interpolation between shock keys and flat endpoints. These represent horizon-average anticipated supply changes. The separate FRN, TIPS and administered rate paths retain their baseline settings."
+  },
+  "scenarios": [
+    {
+      "role": "baseline",
+      "scenario_id": "tdcsim_issuance_menu_v2_baseline",
+      "label": "Calibrated issuance and baseline yields"
+    },
+    {
+      "role": "bills_five",
+      "scenario_id": "tdcsim_issuance_menu_v2_bills_five",
+      "label": "Raise the bill share by five percentage points",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": 0.05
+        }
+      ],
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": 20.6
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": 9.7
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -18.0
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -18.0
+        }
+      ]
+    },
+    {
+      "role": "bills_and_twenty",
+      "scenario_id": "tdcsim_issuance_menu_v2_bills_and_twenty",
+      "label": "Raise the bill share by three points and move half of 20-year issuance to two years",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": 0.03
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.5
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": 12.4
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": 5.8
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -19.6
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -19.6
+        }
+      ]
+    },
+    {
+      "role": "bills_and_thirty",
+      "scenario_id": "tdcsim_issuance_menu_v2_bills_and_thirty",
+      "label": "Raise the bill share by two points and move 45 percent of 30-year issuance to two years",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": 0.02
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.45
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": 8.3
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": 3.9
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -23.9
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -23.9
+        }
+      ]
+    },
+    {
+      "role": "long_bonds_to_notes",
+      "scenario_id": "tdcsim_issuance_menu_v2_long_bonds_to_notes",
+      "label": "Move 40 percent of 20- and 30-year issuance to two years",
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.4
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": 0.0
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": 0.0
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -21.9
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -21.9
+        }
+      ]
+    },
+    {
+      "role": "thirty_to_notes",
+      "scenario_id": "tdcsim_issuance_menu_v2_thirty_to_notes",
+      "label": "Move 65 percent of 30-year issuance to two years",
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.65
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": 0.0
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": 0.0
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -24.1
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -24.1
+        }
+      ]
+    },
+    {
+      "role": "seven_and_twenty",
+      "scenario_id": "tdcsim_issuance_menu_v2_seven_and_twenty",
+      "label": "Lower the bill share by one point and move 45 percent of 7- and 20-year issuance to two years",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.01
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          7,
+          20
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.45
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": -4.1
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": -1.9
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -13.8
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -13.8
+        }
+      ]
+    },
+    {
+      "role": "fewer_bills",
+      "scenario_id": "tdcsim_issuance_menu_v2_fewer_bills",
+      "label": "Lower the bill share by two points and move half of 20- and 30-year issuance to two years",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.02
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.5
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": -8.3
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": -3.9
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -20.2
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -20.2
+        }
+      ]
+    },
+    {
+      "role": "return_to_range",
+      "scenario_id": "tdcsim_issuance_menu_v2_return_to_range",
+      "label": "Lower the bill share by four points and move 35 percent of 7-, 10-, 20- and 30-year issuance to two years",
+      "bill_share_change": [
+        {
+          "date": "2026-06-21",
+          "change": 0
+        },
+        {
+          "date": "2027-06-30",
+          "change": -0.04
+        }
+      ],
+      "tenor_transfer": {
+        "kind": "nominal",
+        "from_tenors": [
+          7,
+          10,
+          20,
+          30
+        ],
+        "to_tenor": 2,
+        "path": [
+          {
+            "date": "2026-06-21",
+            "fraction": 0
+          },
+          {
+            "date": "2027-06-30",
+            "fraction": 0.35
+          }
+        ]
+      },
+      "key_rate_shocks_bp": [
+        {
+          "tenor_years": 0.08333333333333333,
+          "shock_bp": -16.5
+        },
+        {
+          "tenor_years": 0.25,
+          "shock_bp": -7.8
+        },
+        {
+          "tenor_years": 1,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 2,
+          "shock_bp": 0
+        },
+        {
+          "tenor_years": 10,
+          "shock_bp": -22.1
+        },
+        {
+          "tenor_years": 30,
+          "shock_bp": -22.1
+        }
+      ]
+    }
+  ]
+}
