@@ -352,7 +352,7 @@ def test_only_the_named_holders_take_up_a_change_in_the_bill_stock(change) -> No
     assert absorbed["Banks"] / absorbed["Foreign"] == pytest.approx(0.2 / 0.3)
 
 
-def test_issuance_menu_writes_all_probes_against_the_package_opening_share(tmp_path):
+def test_issuance_menu_writes_each_strategy_against_the_package_opening_share(tmp_path):
     from test_tdcsim_cbo_closeout_interface import _runner_baseline_and_scenarios
     from write_scenario_family import baseline_bill_share
 
@@ -360,11 +360,10 @@ def test_issuance_menu_writes_all_probes_against_the_package_opening_share(tmp_p
     opening = baseline_bill_share(baseline)
     family = json.loads((PROJECT_ROOT / "scenarios" / "issuance_menu_v1.json").read_text())
     written = family_scenarios(baseline, family, phase="quantity")
-    assert list(written) == ["00_baseline.json", "01_A.json", "02_B.json", "03_C0.json", "04_C1.json", "05_D.json"]
+    assert list(written) == ["00_baseline.json", "01_A.json", "02_B.json", "03_C.json"]
     assert written["00_baseline.json"]["overrides"] == {}
     for name, delta, kind, fraction in [
-        ("01_A", 0.02, None, None), ("02_B", 0, "nominal", 0.65), ("03_C0", -0.02, "nominal", 0),
-        ("04_C1", -0.02, "nominal", 0.65), ("05_D", 0, "bill", 0.5),
+        ("01_A", 0.02, None, None), ("02_B", 0, "nominal", 0.3163), ("03_C", -0.02, "nominal", 0.5967),
     ]:
         overrides = written[name + ".json"]["overrides"]
         assert set(overrides) == {"issuance_mix"}
