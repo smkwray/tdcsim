@@ -1,20 +1,24 @@
 """Treasury interest expense on the outstanding issue book."""
 
+import json
 from hashlib import sha256
 from io import StringIO
 
 import pandas as pd
 import pytest
 
+import sim_engine
 from fed_income import accrued_interest
 from sim_engine import _issue_amortization, run_simulation
+from tips_indexation import value_opening_tips
 from test_engine_and_validation import make_bond_row, minimal_params
 from test_treasury_calendar import _params, _portfolio_row
 from test_trc_routing import _routing
 
 
-def single_security(start, end, freq, *, inflation=0.0, **terms):
+def single_security(start, end, freq, *, inflation=0.0, events=(), **terms):
     params = minimal_params()
+    params['events'] = list(events)
     params['initial_values']['tga'] = 1000.0
     params['tga_params']['target_balance'] = 0.0
     params['yield_curve']['rates'] = [0.04] * len(params['yield_curve']['years'])
@@ -55,6 +59,71 @@ def test_reopening_cost_from_sale_to_maturity(dirty_price):
     assert result.FinancingCost_Period.iloc[1] == pytest.approx(30 * (2/181 + daily_discount))
     assert result.FinancingCost_Cumulative.iloc[-1] == pytest.approx(102-dirty_price)
     assert result.DebtServiceOutlay_Period.sum() == pytest.approx(102)
+
+
+def test_opening_reopening_stated_at_its_clean_price_costs_its_net_cash():
+    # An opening book states the auction price, before the 0.994 of accrued interest the
+    # buyer adds; Treasury receives 104 and pays 102, a net cost of -2.
+    issue = pd.Timestamp('2025-04-01')
+    received = 2*90/181
+    terms = dict(IssueDate=issue, DatedDate=pd.Timestamp('2025-01-01'), MaturityDate=pd.Timestamp('2025-07-01'),
+                 FirstInterestPaymentDate=pd.Timestamp('2025-07-01'), CouponRate=0.04,
+                 IssuePriceRatio=(104 - received) / 100, IssueProceeds=104 - received)
+    result = single_security(issue, '2025-07-01', 'MS', **terms)
+    assert result.FinancingCost_Cumulative.iloc[-1] == pytest.approx(-2)
+
+
+def test_carried_opening_state_must_carry_issue_amortization(tmp_path):
+    # A carried lot's proceeds include the buyer's accrued interest, so its clean discount
+    # cannot be recovered from proceeds and face.
+    start = '2026-06-21'
+    (tmp_path / 'source_contract_smoke.json').write_text(json.dumps({
+        'date_range': {'opening_state_date': start}, 'opening_portfolio_construction': {},
+        'derived_forecast_state': {'opening_state_date': start}}))
+    book = pd.DataFrame([make_bond_row(IssueProceeds=104.0, IssueAmortizationPerDay=-0.033)])
+    assert value_opening_tips(book, tmp_path, simulation_start_date=start) is book
+    with pytest.raises(ValueError, match='IssueAmortizationPerDay'):
+        value_opening_tips(book.assign(IssueAmortizationPerDay=float('nan')), tmp_path, simulation_start_date=start)
+
+
+def test_nonmarketable_rate_cut_applies_from_its_date_without_restating_earlier_interest():
+    cut = {'date': '2025-04-01', 'actions': [{'parameter_path': 'yield_curve.rates', 'new_value': [0.02] * 8}]}
+    result = single_security('2024-12-31', '2025-04-05', 'D', SecurityType='NonMarketable', HolderType='TrustFunds',
+                             IssueDate=pd.Timestamp('2024-12-31'), MaturityDate=pd.Timestamp('2025-12-31'),
+                             CouponRate=0., events=[cut])
+    daily = result.FinancingCost_Period.iloc[1:]
+    assert daily.loc[:'2025-03-31'].to_numpy() == pytest.approx([100 * .04 / 2 / 181] * 90)
+    assert daily.loc['2025-04-01':].to_numpy() == pytest.approx([100 * .02 / 2 / 181] * 5)
+
+
+def test_tips_coupon_awaiting_payment_keeps_its_due_date_index(tmp_path, monkeypatch):
+    # The coupon due Saturday, August 15, is paid Monday at Saturday's index. Reference CPI
+    # rises 0.05% a day. Without the coupon, cash through Sunday and principal are the same,
+    # so the cost difference is the coupon interest earned in its new 184-day period.
+    monkeypatch.setattr(sim_engine, 'build_projected_cpi_lookup_from_macro',
+                        lambda macro, dates, **_: {d: 300 * 1.0005 ** (d - dates[0]).days for d in dates})
+    costs = []
+    for coupon in (0.10, 0.):
+        row = _portfolio_row(1020, security_type='Fixed', years=5., maturity='2030-08-15', face=1000)
+        row.update(SecurityType='TIPS', CouponRate=coupon, ReferenceCPI_Issue=300.)
+        params = _params(tmp_path / str(coupon), [row])
+        result, _ = run_simulation(params, '2026-06-30', '2026-08-18', freq='D', scenario_name='baseline')
+        costs.append(result.FinancingCost_Period)
+    earned = costs[0] - costs[1]
+    principal = lambda day: 1000 * 1.0005 ** (pd.Timestamp(day) - pd.Timestamp('2026-06-30')).days
+    assert earned['2026-08-16'] == pytest.approx(principal('2026-08-16') * .05 / 184)
+    assert earned['2026-08-17'] == pytest.approx((2 * principal('2026-08-17') - principal('2026-08-16')) * .05 / 184)
+
+
+@pytest.mark.parametrize('maturity,cost', [('2025-06-30', 9 * 2/181), ('2025-01-13', 8/14 * 2)])
+def test_weekly_run_accrues_through_the_requested_end(maturity, cost):
+    # The weekly closes are Sundays, January 5 and 12; the run is requested through Tuesday,
+    # January 14, nine days of interest. The coupon due Monday on the second note, for its
+    # 14-day period, is still owed.
+    result = single_security('2025-01-01', '2025-01-14', 'W', IssueDate=pd.Timestamp('2024-12-30'),
+                             MaturityDate=pd.Timestamp(maturity))
+    assert list(result.index) == [pd.Timestamp('2025-01-05'), pd.Timestamp('2025-01-12')]
+    assert result.FinancingCost_Cumulative.iloc[-1] == pytest.approx(cost)
 
 
 @pytest.mark.parametrize('security,inflation', [('FRN', 0), ('TIPS', 0.05), ('TIPS', -0.05)])

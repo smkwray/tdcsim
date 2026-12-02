@@ -3965,27 +3965,33 @@ def _nonmarketable_rate(bond_portfolio, credit_date, nonmarketable_params, yield
     return max(0.0, rate)
 
 
-def _nonmarketable_payable(portfolio, day, params, years, rates, method, floor, shock):
-    """Interest earned toward the next credit, valued at the current crediting rate."""
+def _nonmarketable_credit_dates(frequency, after, through):
+    """Interest credit dates in (after, through]: June 30 and December 31, or December 31 alone."""
+    months = {'semi-annual': (6, 12), 'annual': (12,)}.get(frequency, ())
+    after, through = pd.Timestamp(after), pd.Timestamp(through)
+    return [credit for year in range(after.year, through.year + 1) for month in months
+            if after < (credit := pd.Timestamp(year, month, 30 if month == 6 else 31)) <= through]
+
+
+def _nonmarketable_earned(portfolio, since, day, params, years, rates, method, floor, shock):
+    """Interest earned over (since, day] toward the following credits, at this close's rate."""
     frequency = str(params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
-    if frequency not in {'annual', 'semi-annual'}:
+    rows = portfolio.loc[portfolio['SecurityType'].eq('NonMarketable')]
+    if frequency not in {'annual', 'semi-annual'} or rows.empty or day <= since:
         return 0.0
-    previous = pd.Timestamp(day.year - 1, 12, 31)
-    june = pd.Timestamp(day.year, 6, 30)
-    if frequency == 'semi-annual' and june <= day:
-        previous = june
-    if day == pd.Timestamp(day.year, 12, 31):
-        return 0.0
-    following = june if frequency == 'semi-annual' and day < june else pd.Timestamp(day.year, 12, 31)
-    eligible = portfolio.loc[portfolio['SecurityType'].eq('NonMarketable')
-                             & (portfolio['MaturityDate'].isna() | portfolio['MaturityDate'].ge(following))]
-    if eligible.empty:
-        return 0.0
-    start = eligible['IssueDate'].fillna(previous).clip(lower=previous)
-    fraction = (day - start).dt.days / (following - start).dt.days
+    earned = 0.0
+    while since < day:
+        following = _nonmarketable_credit_dates(frequency, since, since + pd.DateOffset(years=1))[0]
+        previous = following - pd.DateOffset(months=6 if frequency == 'semi-annual' else 12) + pd.offsets.MonthEnd(0)
+        through = min(day, following)
+        eligible = rows.loc[rows['MaturityDate'].isna() | rows['MaturityDate'].ge(following)]
+        start = eligible['IssueDate'].fillna(previous).clip(lower=previous)
+        length = (following - start).dt.days.where(lambda days: days.gt(0))
+        share = lambda date: ((date - start).dt.days.clip(lower=0) / length).clip(upper=1.0)
+        earned += float((eligible['FaceValue'] * (share(through) - share(since))).sum())
+        since = through
     rate = _nonmarketable_rate(portfolio, day, params, years, rates, method, floor, shock)
-    factor = 0.5 if frequency == 'semi-annual' else 1.0
-    return float((eligible['FaceValue'] * fraction).sum()) * rate * factor
+    return earned * rate * (0.5 if frequency == 'semi-annual' else 1.0)
 
 
 def _issue_amortization(rows, clean_issue_stock, accrued_received):
@@ -4760,27 +4766,41 @@ def run_simulation(
             total += (float(row['benchmark_rate_decimal']) + float(frn_spread)) / basis
         return total
 
-    def financing_balance(day, last_cash_date):
+    def tips_principal_on(rows, dates):
+        reference = np.array([_reference_cpi_at_event(
+            d, opening_date=t0, reference_lag_months=ref_cpi_lag, annual_inflation=cpi_inflation,
+            results=results, cbo_reference_lookup=cbo_reference_cpi_lookup) for d in dates], dtype=float)
+        issue_cpi = rows['ReferenceCPI_Issue'].to_numpy(dtype=float)
+        ratio = np.where(issue_cpi > TGA_FLOOR_TOLERANCE, reference / np.where(issue_cpi > 0, issue_cpi, 1.0), 1.0)
+        return rows['OriginalPrincipal'].to_numpy(dtype=float) * ratio
+
+    def financing_balance(day, last_cash_date, closed=None):
+        """Interest owed less unamortized discount at ``day``. Past ``closed``, the last
+        simulated close, no payment or credit is made: the balance accrues through ``day``."""
+
+        nonlocal nonmarketable_accrued
+        closed = day if closed is None else closed
         rows = bond_portfolio.loc[bond_portfolio['Status'].eq('Active')]
         if rows.empty:
             return 0.0
         # TIPS remaining in the book after contractual maturity await cash settlement.
         # Freeze their interest base and recognize any redemption floor at maturity.
-        matured_tips = rows['SecurityType'].eq('TIPS') & rows['MaturityDate'].le(day)
+        # Past the last close, index the rest of the book to the requested end.
+        tips = rows['SecurityType'].eq('TIPS')
+        reindexed = tips & (rows['MaturityDate'].le(day) | (day > closed))
         maturity_adjustment = 0.0
-        if matured_tips.any():
+        if reindexed.any():
             rows = rows.copy()
-            due = rows.loc[matured_tips]
-            reference = due['MaturityDate'].map(lambda d: _reference_cpi_at_event(
-                d, opening_date=t0, reference_lag_months=ref_cpi_lag, annual_inflation=cpi_inflation,
-                results=results, cbo_reference_lookup=cbo_reference_cpi_lookup))
-            indexed = due['OriginalPrincipal'] * (reference / due['ReferenceCPI_Issue']).where(
-                due['ReferenceCPI_Issue'].gt(TGA_FLOOR_TOLERANCE), 1.0)
-            maturity_adjustment = (np.maximum(indexed, due['OriginalPrincipal']) - due['AdjustedPrincipal']).sum()
-            rows.loc[matured_tips, 'AdjustedPrincipal'] = indexed
+            due = rows.loc[reindexed]
+            indexed = tips_principal_on(due, due['MaturityDate'].clip(upper=day))
+            matured = due['MaturityDate'].le(day).to_numpy()
+            maturity_adjustment = (np.where(matured, np.maximum(indexed, due['OriginalPrincipal']), indexed)
+                                   - due['AdjustedPrincipal']).sum()
+            rows.loc[reindexed, 'AdjustedPrincipal'] = indexed
         remaining = (rows['MaturityDate'] - day).dt.days.clip(lower=0)
         unamortized = (rows['IssueAmortizationPerDay'] * remaining).sum()
-        payable = accrued_interest(rows, day, fedwire=batched_settlement, issuer=True).to_numpy().sum()
+        payable = accrued_interest(rows, day, fedwire=batched_settlement, issuer=True, paid_through=closed,
+                                   due_principal=tips_principal_on).to_numpy().sum()
         if rows['SecurityType'].eq('FRN').any():
             fallback = None
             rate_path = (cbo_inputs or {}).get('frn_rate_path')
@@ -4793,18 +4813,31 @@ def run_simulation(
             payable += _frn_unposted_accrual(rows, day, t0=t0, cbo_inputs=cbo_inputs or {},
                                              scenario_id=cbo_scenario_id, last_payment_date=last_cash_date,
                                              fallback_yield=fallback)
-        payable += _nonmarketable_payable(rows, day, current_nonmkt_params, current_yield_curve_years,
-                                          current_yield_curve_rates, yield_interpolation_method,
-                                          yield_floor_zero, evaluated_nominal_shock)
-        return float(payable - unamortized + maturity_adjustment)
+        # Each close adds the interest earned since the last at its own rate; a credit
+        # capitalized through the close starts the next period.
+        owed, since = nonmarketable_accrued
+        frequency = str(current_nonmkt_params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
+        credits = _nonmarketable_credit_dates(frequency, since, closed)
+        if credits:
+            owed, since = 0.0, credits[-1]
+        owed += _nonmarketable_earned(rows, since, day, current_nonmkt_params, current_yield_curve_years,
+                                      current_yield_curve_rates, yield_interpolation_method,
+                                      yield_floor_zero, evaluated_nominal_shock)
+        if day == closed:
+            nonmarketable_accrued = (owed, day)
+        return float(payable + owed - unamortized + maturity_adjustment)
 
-    # The opening input quotes issue prices per original face. A carried forecast book
+    # An opening book without amortization states clean issue proceeds, the auction price
+    # times face; the buyer's accrued interest was paid on top. A carried forecast book
     # instead supplies the amortization rate from each original sale, including reopenings.
     missing_basis = bond_portfolio['IssueAmortizationPerDay'].isna()
     if missing_basis.any():
         opening_rows = bond_portfolio.loc[missing_basis]
         bond_portfolio.loc[missing_basis, 'IssueAmortizationPerDay'] = _issue_amortization(
             opening_rows, opening_rows['FaceValue'], 0.0)
+    opening_frequency = str(current_nonmkt_params.get('interest_crediting_frequency', 'semi-annual')).strip().lower()
+    opening_credits = _nonmarketable_credit_dates(opening_frequency, t0 - pd.DateOffset(years=1), t0)
+    nonmarketable_accrued = (0.0, opening_credits[-1] if opening_credits else t0)
     prior_financing_balance = financing_balance(t0, t0)
     last_payment_date = dates[0]
     last_market_date = dates[0]
@@ -7495,7 +7528,9 @@ def run_simulation(
             fed_basis = _new_fed_basis(fed_book.lots)
             if current_date.month == 9 and current_date.day == 30:
                 fed_year_end_lots.append(fed_cb_rows[BOND_PORTFOLIO_COLS].assign(date=current_date.date().isoformat()))
-        closing_balance = financing_balance(current_date, last_payment_date)
+        # A run whose requested end falls between closes accrues through that end.
+        closing_balance = financing_balance(max(current_date, end_date_pd) if i == num_periods - 1 else current_date,
+                                            last_payment_date, closed=current_date)
         adjustment = (closing_balance - prior_financing_balance + tips_floor_topup_period
                       + signed_issue_gap - issue_discount_cost_period)
         results.loc[current_date, 'FinancingAccrualAdjustment_Period'] = adjustment

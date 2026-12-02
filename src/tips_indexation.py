@@ -13,6 +13,7 @@ import pandas as pd
 from dateutil.relativedelta import relativedelta
 
 from sim_pricing import calculate_auction_coupon_rate
+from tdc_shared import PUBLIC_MARKETABLE_SECURITY_TYPES
 
 
 def load_tips_cpi_detail(path: str | Path) -> pd.DataFrame:
@@ -96,6 +97,13 @@ def value_opening_tips(
     if modeled is not None:
         if not isinstance(modeled, Mapping) or not start or modeled.get("opening_state_date") != start:
             raise ValueError("modeled TIPS valuation date does not match the simulation start")
+        # A carried book's issue proceeds include the accrued interest each buyer paid,
+        # so only the amortization it carries gives the clean discount or premium.
+        missing = pd.Series(np.nan, index=portfolio.index)
+        priced = portfolio["SecurityType"].isin(PUBLIC_MARKETABLE_SECURITY_TYPES) & pd.to_numeric(
+            portfolio.get("IssueProceeds", missing), errors="coerce").gt(0)
+        if (priced & pd.to_numeric(portfolio.get("IssueAmortizationPerDay", missing), errors="coerce").isna()).any():
+            raise ValueError("a carried opening state must carry each marketable lot's IssueAmortizationPerDay")
         return portfolio
 
     # The source book is built from indexed stocks before its historical face values
