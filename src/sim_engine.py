@@ -59,7 +59,6 @@ from issuance_calibration import (
     controlled_marketable_mask,
     debt_base,
     is_rule_profile,
-    issuance_terms_for_date,
     rule_target_path,
     dated_date,
     fiscal_year_close_dates,
@@ -67,6 +66,7 @@ from issuance_calibration import (
     settlement_events,
     settlement_rules,
     target_for_date,
+    transfer_tenor_allocations,
 )
 from sim_helpers import OUTPUT_COLUMN_RENAMES, apply_event_actions, validate_run_params
 from sim_pricing import (
@@ -2535,7 +2535,9 @@ def _issuance_pricing_context(
     }
 
 
-def _bill_share_allocations(amount, *, issuance_profile, controlled_debt, controlled_bills, current_date):
+def _bill_share_allocations(
+    amount, *, issuance_profile, controlled_debt, controlled_bills, current_date, last_settlements=None,
+):
     """Split one amount by the bill-share rule into per-security amounts.
 
     ``controlled_debt`` and ``controlled_bills`` are face (TIPS at adjusted principal)
@@ -2545,6 +2547,10 @@ def _bill_share_allocations(amount, *, issuance_profile, controlled_debt, contro
     about 2% for a 52-week bill at 4%), so bill face exceeds the rule's bill amount by
     that discount and the realized share lands slightly above the target. The tests
     bound this approximation.
+
+    With ``last_settlements``, a security whose last auction before the fiscal close has
+    passed gives its amount to the bills still auctioning. A scenario tenor transfer then
+    moves weight among its named tenors only.
 
     Returns ``([(supply_key, security_type, maturity_years, bill_days_or_None, amount)],
     target)``.
@@ -2562,14 +2568,13 @@ def _bill_share_allocations(amount, *, issuance_profile, controlled_debt, contro
     )
     coupon_amount = amount - bills_amount
     allocations = []
-    bill_terms, coupon_terms = issuance_terms_for_date(issuance_profile, current_date)
-    for term in bill_terms:
+    for term in issuance_profile['bill_terms']:
         weeks = int(term['weeks'])
         allocations.append((
             bill_supply_key(weeks), 'Fixed', bill_maturity_years(weeks), bill_days(weeks),
             bills_amount * float(term['share']),
         ))
-    for term in coupon_terms:
+    for term in issuance_profile['coupon_terms']:
         security_type = str(term['security_type'])
         maturity_years = float(term['maturity_years'])
         allocations.append((
@@ -2579,7 +2584,11 @@ def _bill_share_allocations(amount, *, issuance_profile, controlled_debt, contro
     residual = amount - sum(item[-1] for item in allocations)
     if abs(residual) > max(TGA_FLOOR_TOLERANCE, abs(amount) * 1.0e-12):
         raise ValueError(f'Bill-share issuance allocation does not close: residual={residual}')
-    return allocations, target
+    if last_settlements is not None:
+        allocations = _redirect_financing_before_close(
+            allocations, issuance_profile, last_settlements, current_date,
+        )
+    return transfer_tenor_allocations(allocations, issuance_profile, current_date), target
 
 
 def _quote_rule_allocations(allocations, *, face_target_mode, issuance_leg, current_date, pricing):
@@ -3173,15 +3182,14 @@ def _redirect_financing_before_close(allocations, issuance_profile, last_settlem
     stranded = sum(item[-1] for item in allocations if item[0] not in available)
     if stranded <= TGA_FLOOR_TOLERANCE:
         return eligible
-    bill_terms, _ = issuance_terms_for_date(issuance_profile, current_date)
     bills = [
-        (term, bill_supply_key(int(term['weeks']))) for term in bill_terms
+        (term, bill_supply_key(int(term['weeks']))) for term in issuance_profile['bill_terms']
         if bill_supply_key(int(term['weeks'])) in available
     ]
-    shares = sum(float(term['share']) for term, _ in bills)
-    if shares == 0.0:
+    if not bills:
         weeks = CASH_MANAGEMENT_BILL_WEEKS
         return [*eligible, (_CASH_MANAGEMENT_BILL_KEY, 'Fixed', bill_maturity_years(weeks), bill_days(weeks), stranded)]
+    shares = sum(float(term['share']) for term, _ in bills)
     for term, key in bills:
         proceeds = stranded * float(term['share']) / shares
         eligible.append((key, *_supply_terms(key, issuance_profile), proceeds))
@@ -3221,11 +3229,8 @@ def _decide_and_settle_pending(
         controlled_debt=controlled_debt,
         controlled_bills=controlled_bills,
         current_date=current_date,
+        last_settlements=last_settlements,
     )
-    if last_settlements is not None:
-        allocations = _redirect_financing_before_close(
-            allocations, issuance_profile, last_settlements, current_date,
-        )
     for key, security_type, maturity_years, weekly_days, amount in allocations:
         if amount <= TGA_FLOOR_TOLERANCE:
             continue
