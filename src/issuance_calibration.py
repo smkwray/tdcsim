@@ -714,6 +714,12 @@ def _share(value: Any, *, label: str) -> float:
     return number
 
 
+# The largest dated tenor-transfer fraction. Each donor keeps at least 1% of its
+# calibrated allocation, so its auction is still held; a fraction closer to 1 leaves a
+# residual below the issuance tolerance and cancels the auction as a full transfer would.
+MAX_TENOR_TRANSFER_FRACTION = 0.99
+
+
 def _validate_tenor_transfer(transfer: Mapping[str, Any], available: Iterable[tuple[str, float]]) -> None:
     """Require distinct calibrated tenors of one instrument and a dated fraction in [0, 1]."""
     if not isinstance(transfer, Mapping) or set(transfer) != {"kind", "from_tenors", "to_tenor", "path"}:
@@ -747,11 +753,13 @@ def _validate_tenor_transfer(transfer: Mapping[str, Any], available: Iterable[tu
         if type(point["fraction"]) not in (float, int):
             raise IssuanceCalibrationError("tenor_transfer fraction must be numeric")
         _share(point["fraction"], label="tenor_transfer fraction")
-        if point["fraction"] >= 1.0:
-            # A full transfer cancels the donors' auctions; a later reopening on the
-            # calendar would then reopen the issue the cancelled auction replaced.
+        if point["fraction"] > MAX_TENOR_TRANSFER_FRACTION:
+            # A fraction near 1 cancels the donors' auctions; a later reopening on the
+            # calendar would then reopen the issue the cancelled auction replaced. The path
+            # interpolates linearly between points, so bounding the points bounds it.
             raise IssuanceCalibrationError(
-                "tenor_transfer fraction must be below 1: a full transfer cancels donor auctions"
+                f"tenor_transfer fraction must be at most {MAX_TENOR_TRANSFER_FRACTION}: "
+                "a larger one cancels donor auctions"
             )
 
 
@@ -761,7 +769,11 @@ def transfer_tenor_allocations(allocations: list, profile: Mapping[str, Any], wh
     Applies to one split of public issuance after the fiscal-close redirect, so only the
     named tenors change. When the target has no allocation in the split (its last auction
     before the fiscal close has passed), nothing moves and the donors keep their amounts:
-    moving the weight anywhere else would change a tenor the transfer does not name.
+    moving the weight anywhere else would change a tenor the transfer does not name. A
+    donor allocation that issues is never left below the issuance tolerance: if its
+    residual would be, it keeps its calibrated amount that day, so the transfer never
+    cancels a donor auction. Under the fraction bound this happens only for allocations
+    below 100 times the tolerance.
     ``allocations`` holds ``(supply_key, ..., amount)`` tuples; a key may repeat.
     """
     transfer = profile.get("tenor_transfer")
@@ -782,9 +794,10 @@ def transfer_tenor_allocations(allocations: list, profile: Mapping[str, Any], wh
     shifted = []
     moved = 0.0
     for item in allocations:
-        if item[0] in sources:
+        residual = item[-1] * (1.0 - fraction)
+        if item[0] in sources and (residual > TGA_FLOOR_TOLERANCE or item[-1] <= TGA_FLOOR_TOLERANCE):
             moved += item[-1] * fraction
-            item = (*item[:-1], item[-1] * (1.0 - fraction))
+            item = (*item[:-1], residual)
         shifted.append(item)
     index = keys.index(target)
     shifted[index] = (*shifted[index][:-1], shifted[index][-1] + moved)

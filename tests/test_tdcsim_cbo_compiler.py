@@ -16,6 +16,7 @@ from evaluated_nominal_curve import (
 from forecast_paths import OPERATING_CASH_COMPARISON_ROLE, OPERATING_CASH_OPENING_STATE_ROLE
 from tdcsim_cbo import CboBaselinePackage, CboScenarioCompiler, CboScenarioSpec
 from tdcsim_cbo._json import sha256_file, write_json
+from tdcsim_cbo._schema import SchemaValidationError
 from tdcsim_cbo.compiler import (
     INPUT_FILES,
     OPENING_RUNTIME_STATE_FILE,
@@ -935,11 +936,17 @@ def test_tenor_transfer_compiles_separately_from_historical_calibration(tmp_path
     for index, (field, value, error) in enumerate([
         ("from_tenors", [20, 30], "absent"), ("to_tenor", 10, "distinct"),
         ("path", [{"date": "2027-02-01", "fraction": 0}, {"date": "2027-01-01", "fraction": 0.1}], "increasing"),
-        ("path", [{"date": "2027-01-01", "fraction": 1.0}], "below 1"),
     ]):
         scenario["overrides"]["issuance_mix"]["tenor_transfer"] = {**transfer, field: value}
         with pytest.raises(CompilerError, match=error):
             compile_inputs(f"invalid-{index}")
+    # A fraction near 1 leaves donor auctions below the issuance tolerance; the spec refuses it.
+    for fraction in (1.0, 0.9999999999999999):
+        scenario["overrides"]["issuance_mix"]["tenor_transfer"] = {
+            **transfer, "path": [{"date": "2027-01-01", "fraction": fraction}],
+        }
+        with pytest.raises(SchemaValidationError, match="maximum 0.99"):
+            CboScenarioSpec.from_mapping(scenario)
 
 
 def test_hard_debt_path_closure_keeps_the_fixed_share_default(tmp_path: Path) -> None:

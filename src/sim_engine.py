@@ -3186,10 +3186,12 @@ def _redirect_financing_before_close(allocations, issuance_profile, last_settlem
         (term, bill_supply_key(int(term['weeks']))) for term in issuance_profile['bill_terms']
         if bill_supply_key(int(term['weeks'])) in available
     ]
-    if not bills:
+    shares = sum(float(term['share']) for term, _ in bills)
+    if shares <= 0.0:
+        # No calibrated bill weight still auctions: a cash-management bill carries the need,
+        # so no tenor the calibration does not issue changes.
         weeks = CASH_MANAGEMENT_BILL_WEEKS
         return [*eligible, (_CASH_MANAGEMENT_BILL_KEY, 'Fixed', bill_maturity_years(weeks), bill_days(weeks), stranded)]
-    shares = sum(float(term['share']) for term, _ in bills)
     for term, key in bills:
         proceeds = stranded * float(term['share']) / shares
         eligible.append((key, *_supply_terms(key, issuance_profile), proceeds))

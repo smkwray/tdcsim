@@ -1386,7 +1386,7 @@
             "type": "object", "additionalProperties": false, "required": ["date", "fraction"],
             "properties": {
               "date": {"type": "string", "format": "date"},
-              "fraction": {"type": "number", "minimum": 0, "exclusiveMaximum": 1}
+              "fraction": {"type": "number", "minimum": 0, "maximum": 0.99}
             }
           }
         }
