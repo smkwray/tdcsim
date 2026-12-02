@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 for directory in (ROOT / "src", ROOT / "scripts"):
     sys.path.insert(0, str(directory))
 
-from bill_quote_basis import discount_rate_to_investment_rate
-from tdcsim_cbo.compiler import _apply_overrides
-from tdcsim_cbo.transforms.rates import apply_cbo_bill_quote_shock
-from write_scenario_family import family_scenarios
+from bill_quote_basis import discount_rate_to_investment_rate  # noqa: E402
+from tdcsim_cbo.compiler import _apply_overrides  # noqa: E402
+from tdcsim_cbo.transforms.rates import apply_cbo_bill_quote_shock  # noqa: E402
+from write_scenario_family import family_scenarios  # noqa: E402
 
 
 def _write(path, rows):
