@@ -1,8 +1,8 @@
 """Treasury interest expense on the outstanding issue book."""
 
 import json
-from hashlib import sha256
 from io import StringIO
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -168,22 +168,27 @@ def test_nonmarketable_interest_is_earned_before_credit_and_capitalized_once():
 
 
 def test_cash_and_positions_match_the_pre_accrual_run(tmp_path):
-    # Frozen before the cost change. Includes weekends, principal and coupon settlements,
-    # issuance and reopenings. Compare all pre-existing non-cost result and position fields.
+    # tests/fixtures/pre_accrual_cash holds this run's results, final lots and TRC table from
+    # the code before the cost change (equal there to 8 decimals). The month includes weekends,
+    # principal and coupon settlements, issuance and reopenings. Every pre-existing non-cost
+    # field must still match; the tolerance only absorbs floating-point differences between
+    # platforms.
     params = _params(tmp_path, [_portfolio_row(1010, security_type='Fixed', years=2.,
                                                 maturity='2026-07-05', face=15)])
     params['trc_routing'] = _routing()
     result, lots = run_simulation(params, '2026-06-30', '2026-07-31', freq='D', scenario_name='baseline')
     assert result.NewDebtIssued.sum() > 0
-    for frame, digest in [
-        (result.drop(columns=['FinancingCost_Period','FinancingCost_Cumulative','FinancingAccrualAdjustment_Period']),
-         'bb76cfd92a2c879e8f5918d356aec1b0077c29eb325d856764bdd5abe7981b55'),
-        (lots.drop(columns='IssueAmortizationPerDay'),
-         '754da3b4135d71ff0f68e96bf67e9ac3c242afe16f53e6cb6ba9b430804de9fe'),
-        (result.attrs['trc_results'], '4506d589d9f8299d3e685091150b0dbc1900a7f062aea62766e341091201ea09'),
+    frozen = Path(__file__).parent / 'fixtures' / 'pre_accrual_cash'
+    for name, frame in [
+        ('results', result.drop(columns=['FinancingCost_Period', 'FinancingCost_Cumulative',
+                                         'FinancingAccrualAdjustment_Period'])),
+        ('lots', lots.drop(columns='IssueAmortizationPerDay')),
+        ('trc', result.attrs['trc_results']),
     ]:
         exported = pd.read_csv(StringIO(frame.to_csv()), index_col=0)
-        assert sha256(exported.to_csv(float_format='%.8f', lineterminator='\n').encode()).hexdigest() == digest
+        expected = pd.read_csv(frozen / f'{name}.csv', index_col=0)
+        pd.testing.assert_frame_equal(exported, expected, check_dtype=False, check_exact=False,
+                                      rtol=1e-9, atol=1e-7)
 
 
 def test_basket_rate_accrual_does_not_depend_on_how_often_it_is_evaluated():
